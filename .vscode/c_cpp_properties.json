@@ -1,0 +1,30 @@
+{
+    "configurations": [
+        {
+            "name": "Linux",
+            "includePath": [
+                "${workspaceFolder}/build",
+                "${workspaceFolder}",
+                "/usr/include",
+                "/usr/include/bpf/**"
+            ],
+            "defines": [],
+            "compilerPath": "/usr/bin/clang",
+            "compilerArgs": [
+                "-target",
+                "bpf",
+                "-D__TARGET_ARCH_x86",
+                "-O2",
+                "-g",
+                "-Wall",
+                "-Werror",
+                "-I${workspaceFolder}/build",
+                "-I${workspaceFolder}"
+            ],
+            "cStandard": "gnu17",
+            "cppStandard": "gnu++17",
+            "intelliSenseMode": "linux-clang-x64"
+        }
+    ],
+    "version": 4
+}
