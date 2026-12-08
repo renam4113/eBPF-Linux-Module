@@ -5,8 +5,6 @@
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
 #include <bpf/bpf_core_read.h>
-#include <bpf/libbpf.h>
-#include <linux/fs.h>
 
 #define FILE_MAY_EXEC  1
 #define FILE_MAY_WRITE 1 << 1

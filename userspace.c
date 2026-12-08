@@ -1,0 +1,99 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include "acl_record.h"
+#include "security_policy_loader.h"
+
+int main(int argc, char **argv)
+{
+    if(argc == 2 && strcmp(argv[1], "--help") == 0) {
+        printf("Usage: %s <file> [-G] <name> [-M] <access_vector>\n", argv[0]);
+        printf("  <file>: Path to the file to update policy for\n");
+        printf("  -G: Treat <name> as a group name (default: user name)\n");
+        printf("  <name>: User name or group name to update policy for\n");
+        printf("  -M: Add a new managed file with the policy\n");
+        printf("  <access_vector>: Numeric access mask (0-7)\n");
+        return 0;
+    }
+
+    if(argc < 4) {
+        fprintf(stderr, "Usage: %s <file> [-G] <name> [-M] <access_vector>\n", argv[0]);
+        return 1;
+    }
+
+    const char *file_path = argv[1];
+    const char *name;
+    const char *access_vector_text;
+    enum acl_tag tag = ACL_USER;
+    bool should_add_managed_file = false;
+    char *end;
+    long access_vector;
+    int option_index;
+
+    if(file_path[0] == '\0') {
+        fprintf(stderr, "Error: file path must not be empty.\n");
+        return 1;
+    }
+
+    if(strcmp(argv[2], "-G") == 0) {
+        tag = ACL_GROUP;
+        if(argc < 5) {
+            fprintf(stderr, "Error: -G requires a group name and access vector.\n");
+            fprintf(stderr, "Usage: %s <file> -G <name> [-M] <access_vector>\n", argv[0]);
+            return 1;
+        }
+        name = argv[3];
+        option_index = 4;
+    } else {
+        if(strcmp(argv[2], "-M") == 0) {
+            fprintf(stderr, "Error: -M must follow <name>.\n");
+            fprintf(stderr, "Usage: %s <file> [-G] <name> [-M] <access_vector>\n", argv[0]);
+            return 1;
+        }
+        name = argv[2];
+        option_index = 3;
+    }
+
+    if(name[0] == '\0') {
+        fprintf(stderr, "Error: name must not be empty.\n");
+        return 1;
+    }
+
+    if(option_index < argc && strcmp(argv[option_index], "-M") == 0) {
+        should_add_managed_file = true;
+        option_index++;
+    } else if(option_index < argc && strcmp(argv[option_index], "-G") == 0) {
+        fprintf(stderr, "Error: -G must immediately follow the file path.\n");
+        return 1;
+    }
+
+    if(option_index != argc - 1) {
+        fprintf(stderr, "Invalid arguments. Use --help for usage information.\n");
+        fprintf(stderr, "Usage: %s <file> [-G] <name> [-M] <access_vector>\n", argv[0]);
+        return 1;
+    }
+
+    access_vector_text = argv[option_index];
+    access_vector = strtol(access_vector_text, &end, 0);
+    if(end == access_vector_text || *end != '\0') {
+        fprintf(stderr, "Error: access vector must be an integer from 0 to 7.\n");
+        return 1;
+    }
+    if(access_vector < 0 || access_vector > 7) {
+        fprintf(stderr, "Error: access vector must be from 0 to 7.\n");
+        return 1;
+    }
+
+    if(should_add_managed_file)
+        add_managed_file(file_path);
+
+    addRUpdate_acl_record(
+        file_path,
+        name,
+        tag,
+        (__u8)access_vector
+    );
+    
+	return 0;
+}

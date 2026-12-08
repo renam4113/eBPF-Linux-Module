@@ -1,23 +1,36 @@
-// 1. Получаем task_struct текущего процесса
-struct task_struct *task = (struct task_struct *) bpf_get_current_task();
-if (!task) return NULL;
+# eBPF LSM module
 
-// 2. Получаем указатель на files_struct
-struct files_struct *files = (struct files_struct *) BPF_CORE_READ(task, files);
-if (!files) return NULL;
+## Требования
 
-// 3. Получаем таблицу файловых дескрипторов
-struct fdtable *fdt = (struct fdtable *) BPF_CORE_READ(files, fdt);
-if (!fdt) return NULL;
+Для сборки нужны `clang`, `bpftool` и заголовки `libbpf`:
 
-// 4. Получаем массив указателей на struct file
-struct file **fd = (struct file **) BPF_CORE_READ(fdt, fd);
-if (!fd) return NULL;
+```bash
+sudo apt install clang bpftool libbpf-dev
+```
 
-// 5. Получаем struct file для нужного дескриптора
-struct file *f = (struct file *) BPF_CORE_READ(fd[fd_num]);
-if (!f) return NULL;
+## Генерация `vmlinux.h`
 
-// 6. Наконец, получаем inode из struct file
-struct inode *inode = (struct inode *) BPF_CORE_READ(f, f_inode);
-// Теперь можно читать поля inode, например: BPF_CORE_READ(inode, i_ino)
+Из корня проекта создайте заголовок с описанием типов ядра из локального BTF:
+
+```bash
+bpftool btf dump file /sys/kernel/btf/vmlinux format c > vmlinux.h
+```
+
+Файл `vmlinux.h` нужен для сборки и не должен генерироваться заново при каждом запуске модуля.
+
+## Сборка BPF-модуля с помощью clang
+
+На x86_64 выполните:
+
+```bash
+mkdir -p build
+clang -g -O2 -target bpf -D__TARGET_ARCH_x86 \
+  -I. -I/usr/include/x86_64-linux-gnu \
+  -c eBPF_LSM_module.c -o build/eBPF_LSM_module.bpf.o
+```
+
+для userspace необходимо сгеренерировать sceleton на основе ...bpf.o файла
+
+```bash
+bpftool gen skeleton eBPF_LSM_module.bpf.o > security.skel.h
+```

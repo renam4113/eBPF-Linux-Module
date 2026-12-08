@@ -6,7 +6,8 @@
                 "${workspaceFolder}/build",
                 "${workspaceFolder}",
                 "/usr/include",
-                "/usr/include/bpf/**"
+                "/usr/include/bpf/**",
+                "/home/kali/Desktop/eBPFModule/**"
             ],
             "defines": [],
             "compilerPath": "/usr/bin/clang",
