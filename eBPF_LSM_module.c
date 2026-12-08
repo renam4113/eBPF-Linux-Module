@@ -5,6 +5,8 @@
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
 #include <bpf/bpf_core_read.h>
+#include <bpf/libbpf.h>
+#include <linux/fs.h>
 
 #define FILE_MAY_EXEC  1
 #define FILE_MAY_WRITE 1 << 1
@@ -12,6 +14,7 @@
 #define FILE_MODE_READ 0x1
 #define FILE_MODE_WRITE 0x2
 #define EACCES 13
+#define FMODE_CREATED (1U << 20)
 #define ACL_PERM_MASK (FILE_MAY_READ | FILE_MAY_WRITE | FILE_MAY_EXEC)
 #define ACL_MAX_GROUPS 65536
 
@@ -196,8 +199,25 @@ static __always_inline bool acl_allows(
 		return permissions && ((*permissions & requested) == requested);
 	}
 
+	permissions = lookup_acl_entry(file, uid, ACL_USER);
+	if (permissions){
+		granted = *permissions;
+		mask_entry = lookup_acl_entry(file, 0, ACL_MASK);
+		if (mask_entry)
+			mask = *mask_entry;
+		granted &= mask;
+		return (granted & requested) == requested;
+	}
+
 	permissions = lookup_acl_entry(file, gid, ACL_GROUP);
-	return permissions && ((*permissions & requested) == requested);
+	if (permissions){
+		granted = *permissions;
+		mask_entry = lookup_acl_entry(file, 0, ACL_MASK);
+		if (mask_entry)
+			mask = *mask_entry;
+		granted &= mask;
+		return (granted & requested) == requested;
+	}
 
 	group_count = 0;
 	if (group_info &&
@@ -300,15 +320,10 @@ int BPF_PROG(
 		return 0;
 
 	file = BPF_CORE_READ(bprm, file);
-	if (!file)
-		return -EACCES;
-
 	inode = BPF_CORE_READ(file, f_inode);
-	if (!inode)
-		return -EACCES;
-
 	key.ino = BPF_CORE_READ(inode, i_ino);
 	key.dev = BPF_CORE_READ(inode, i_sb, s_dev);
+
 	if (!bpf_map_lookup_elem(&managed_files, &key)) {
 		submit_event(file, FILE_EVENT_EXEC, FILE_MAY_EXEC, DECISION_ALLOW);
 		return 0;
@@ -318,8 +333,10 @@ int BPF_PROG(
 	if (!cred)
 		return -EACCES;
 
-	uid = BPF_CORE_READ(cred, fsuid.val);
-	gid = BPF_CORE_READ(cred, fsgid.val);
+	__u64 uid_gid = bpf_get_current_uid_gid();
+	uid = (__u32)uid_gid;
+	gid = (__u32)(uid_gid >> 32);
+
 	owner_uid = BPF_CORE_READ(inode, i_uid.val);
 	owner_gid = BPF_CORE_READ(inode, i_gid.val);
 	group_info = BPF_CORE_READ(cred, group_info);
@@ -343,8 +360,7 @@ int BPF_PROG(log_file_open, struct file *file, int ret)
 	struct group_info *group_info;
 	struct file_key key = {};
 	__u32 f_mode;
-	__u32 uid;
-	__u32 gid;
+	__u32 uid, gid, owner_uid, owner_gid;
 	bool may_open;
 	__u32 requested = 0;
 
@@ -353,15 +369,20 @@ int BPF_PROG(log_file_open, struct file *file, int ret)
 
 	inode = BPF_CORE_READ(file, f_inode);
 	file_cred = BPF_CORE_READ(file, f_cred);
+
 	if (!inode || !file_cred)
 		return -EACCES;
 
 	key.ino = BPF_CORE_READ(inode, i_ino);
 	key.dev = BPF_CORE_READ(inode, i_sb, s_dev);
-	uid = BPF_CORE_READ(file_cred, fsuid.val);
-	gid = BPF_CORE_READ(file_cred, fsgid.val);
+
+	__u64 uid_gid = bpf_get_current_uid_gid();
+	uid = (__u32)uid_gid;
+	gid = (__u32)(uid_gid >> 32);
+
 	owner_uid = BPF_CORE_READ(inode, i_uid.val);
 	owner_gid = BPF_CORE_READ(inode, i_gid.val);
+
 	group_info = BPF_CORE_READ(file_cred, group_info);
 	f_mode = BPF_CORE_READ(file, f_mode);
 	if (f_mode & FILE_MODE_READ)
@@ -369,15 +390,24 @@ int BPF_PROG(log_file_open, struct file *file, int ret)
 	if (f_mode & FILE_MODE_WRITE)
 		requested |= FILE_MAY_WRITE;
 
-	if (!bpf_map_lookup_elem(&managed_files, &key) &&
-	    !create_acl_records(&key, owner_uid, owner_gid, group_info))
-		return -EACCES;
+	if (f_mode & FMODE_CREATED) {
+		if (!create_acl_records(&key, owner_uid, owner_gid, group_info))
+			return -EACCES;
+		submit_event(file, FILE_EVENT_OPEN, requested, DECISION_ALLOW);
+		return 0;
+	}
+
+	if (!bpf_map_lookup_elem(&managed_files, &key)) {
+		submit_event(file, FILE_EVENT_OPEN, requested, DECISION_ALLOW);
+		return 0;
+	}
 
 	may_open = acl_allows(&key, uid, gid, owner_uid, owner_gid,
 			      group_info, requested);
 
-	submit_event(file, FILE_EVENT_OPEN, 0, may_open ? DECISION_ALLOW : DECISION_DENY);
-	return may_open ? ret : -EACCES;
+	submit_event(file, FILE_EVENT_OPEN, requested,
+		     may_open ? DECISION_ALLOW : DECISION_DENY);
+	return may_open ? 0 : -EACCES;
 }
 
 
