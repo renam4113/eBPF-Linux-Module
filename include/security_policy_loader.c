@@ -1,7 +1,10 @@
 #include "file_events.h"
-#include <bpf/libbpf.h>
+#include <bpf/bpf.h>
 #include "security_policy_loader.h"
 #include <stdio.h>
+#include <sys/stat.h>
+#include <pwd.h>
+#include <errno.h>
 #include "security.skel.h"
 
 #define MAX_LSM_PROGRAMS 3
@@ -43,14 +46,80 @@ static int handle_event(void *context, void *data, int data_size)
 }
 
 
-static void addRUpdate_acl_record(
+static int addRUpdate_acl_record(
     const char *file_path,
     const char *name,
     enum acl_tag tag,
     __u8 permissions
 ){
-}
+	int files_fd = bpf_obj__get(managed_files_path);
+	if(files_fd < 0){
+		fprinf(stderr, "Failed to open map by path %s\n", managed_files_path);
+		return 1;
+	}
 
+	int acl_fd = bpf_obj__get(acl_records_path);
+	if(acl_fd < 0){
+		fprinf(stderr, "Failed to open map by path %s\n", acl_records_path);
+		return 1;
+	}
+
+	struct stat sb;
+
+    if(stat(file_path, &sb) == -1) {
+        perror("stat");
+        return 1;
+    }
+
+	struct file_key key = {
+    .dev = (__u64)sb.st_ino,
+    .ino = (__u64)sb.st_dev
+	};
+
+	__u64 uid_gid = bpf_get_current_uid_gid();
+	__u32 granted_uid = (__u32)uid_gid;
+	__u8 value;
+
+	if(granted_uid != (__u32)sb.st_uid){
+		fprintf(stderr, "Error: not possible to grant access to the file by current user");
+		return 1;
+	}
+
+	int err = bpf_map_lookup_elem(files_fd, &key, &value);
+	
+	if(err == 0){
+		fprintf(stderr, "File is not early managed by policy: %s\n", file_path);
+		return 1;
+	}
+
+	struct passwd *pw;
+
+    errno = 0;
+
+    pw = getpwnam(name);
+
+    if (pw == NULL) {
+        if (errno == 0) {
+            printf("Error: user '%s' not found.\n", name);
+        } else {
+            perror("getpwnam");
+        }
+        return 1;
+    }
+
+	struct acl_record  record = {
+		.file = key,
+		.id = pw->pw_uid,
+		.tag = ACL_USER
+	};
+
+	if (bpf_map_update_elem(acl_fd, &record, &permissions, BPF_ANY) != 0) {
+		perror("bpf_map_update_elem");
+		return 1;
+	}
+
+	return 0;
+}
 
 int main(void){
 	struct security_bpf *skel;

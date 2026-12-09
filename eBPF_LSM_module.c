@@ -26,6 +26,7 @@ struct{
 	__uint(max_entries, 100);
 	__type(key, struct file_key);
 	__type(value, __u8);
+	__uint(pinning, LIBBPF_PIN_BY_NAME);
 } managed_files SEC(".maps");
 
 struct{
@@ -33,7 +34,8 @@ struct{
 	__uint(max_entries, 16000);
 	__type(key, struct acl_record);
 	__type(value, __u8);
-} record_permissions SEC(".maps");
+	__uint(pinning, LIBBPF_PIN_BY_NAME);
+} acl_records SEC(".maps");
 
 static __always_inline __u8 *lookup_acl_entry(
 	const struct file_key *file,
@@ -46,7 +48,7 @@ static __always_inline __u8 *lookup_acl_entry(
 	key.file = *file;
 	key.id = id;
 	key.tag = tag;
-	return bpf_map_lookup_elem(&record_permissions, &key);
+	return bpf_map_lookup_elem(&acl_records, &key);
 }
 
 struct acl_group_scan {
@@ -81,7 +83,7 @@ static long scan_create_acl_group(__u32 index, void *context)
 	record.file = scan->file;
 	record.id = gid;
 	record.tag = ACL_GROUP;
-	if (bpf_map_update_elem(&record_permissions, &record,
+	if (bpf_map_update_elem(&acl_records, &record,
 				&full_permissions, BPF_ANY))
 		return 1;
 
@@ -105,13 +107,13 @@ static __always_inline bool create_acl_records(
 	record.file = *file;
 	record.id = owner_uid;
 	record.tag = ACL_USER_OBJ;
-	if (bpf_map_update_elem(&record_permissions, &record, &full_permissions,
+	if (bpf_map_update_elem(&acl_records, &record, &full_permissions,
 				BPF_ANY))
 		return false;
 
 	record.id = owner_gid;
 	record.tag = ACL_GROUP_OBJ;
-	if (bpf_map_update_elem(&record_permissions, &record, &full_permissions,
+	if (bpf_map_update_elem(&acl_records, &record, &full_permissions,
 				BPF_ANY))
 		return false;
 
@@ -133,7 +135,7 @@ static __always_inline bool create_acl_records(
 
 	record.id = 0;
 	record.tag = ACL_MASK;
-	if (bpf_map_update_elem(&record_permissions, &record, &full_permissions,
+	if (bpf_map_update_elem(&acl_records, &record, &full_permissions,
 				BPF_ANY))
 		return false;
 
@@ -163,7 +165,7 @@ static long scan_acl_group(__u32 index, void *context)
 	key.file = scan->file;
 	key.id = gid;
 	key.tag = ACL_GROUP;
-	permissions = bpf_map_lookup_elem(&record_permissions, &key);
+	permissions = bpf_map_lookup_elem(&acl_records, &key);
 	if (permissions) {
 		scan->permissions |= *permissions;
 		scan->matched = true;

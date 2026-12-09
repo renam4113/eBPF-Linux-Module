@@ -1,4 +1,9 @@
-#include "vmlinux.h"
+#ifndef ACL_RECORD_H
+#define ACL_RECORD_H
+
+#ifndef __VMLINUX_H__
+#include <linux/types.h>
+#endif
 
 
 enum acl_tag{
@@ -21,3 +26,5 @@ struct acl_record{
     __u32 id;
     enum acl_tag tag;
 };
+
+#endif

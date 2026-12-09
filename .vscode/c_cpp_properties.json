@@ -5,7 +5,7 @@
             "includePath": [
                 "${workspaceFolder}/build",
                 "${workspaceFolder}",
-                "/usr/include",
+                "/usr/include/**",
                 "/usr/include/bpf/**",
                 "/home/kali/Desktop/eBPFModule/**"
             ],

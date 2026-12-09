@@ -1,7 +1,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <errno.h>
+#include <stdbool.h>
+#include <sys/stat.h>
 #include "acl_record.h"
 #include "security_policy_loader.h"
 
@@ -60,6 +61,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+
     if(option_index < argc && strcmp(argv[option_index], "-M") == 0) {
         should_add_managed_file = true;
         option_index++;
@@ -87,6 +89,13 @@ int main(int argc, char **argv)
 
     if(should_add_managed_file)
         add_managed_file(file_path);
+
+    struct stat sb;
+
+    if(stat(file_path, &sb) == -1) {
+        perror("stat");
+        return 1;
+    }
 
     addRUpdate_acl_record(
         file_path,
