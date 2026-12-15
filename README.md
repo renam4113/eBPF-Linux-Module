@@ -2,35 +2,60 @@
 
 ## Требования
 
-Для сборки нужны `clang`, `bpftool` и заголовки `libbpf`:
+Для сборки нужны `clang`, `bpftool`, `gcc`, `make` и заголовки/библиотеки
+`libbpf`:
 
 ```bash
-sudo apt install clang bpftool libbpf-dev
+sudo apt install clang bpftool gcc make libbpf-dev
 ```
+
+Ядро должно предоставлять BTF по пути `/sys/kernel/btf/vmlinux`.
 
 ## Генерация `vmlinux.h`
 
-Из корня проекта создайте заголовок с описанием типов ядра из локального BTF:
+Один раз сгенерируйте заголовок с типами ядра из локального BTF:
 
 ```bash
-bpftool btf dump file /sys/kernel/btf/vmlinux format c > vmlinux.h
+bpftool btf dump file /sys/kernel/btf/vmlinux format c > include/vmlinux.h
 ```
 
-Файл `vmlinux.h` нужен для сборки и не должен генерироваться заново при каждом запуске модуля.
+Храните файл в `include/`. `make` не генерирует его заново.
 
-## Сборка BPF-модуля с помощью clang
+## Сборка
 
-На x86_64 выполните:
+Из корня репозитория соберите BPF-объект, skeleton, loader и CLI:
 
 ```bash
-mkdir -p build
-clang -g -O2 -target bpf -D__TARGET_ARCH_x86 \
-  -I. -I/usr/include/x86_64-linux-gnu \
-  -c eBPF_LSM_module.c -o build/eBPF_LSM_module.bpf.o
+make
 ```
 
-для userspace необходимо сгеренерировать sceleton на основе ...bpf.o файла
+Все объектные и исполняемые файлы создаются в `bin/`:
+
+- `bin/eBPF_LSM_module.bpf.o`
+- `bin/loader.elf`
+- `bin/userspace.elf`
+
+`make` также генерирует `include/security.skel.h` из BPF-объекта. Для сборки
+отдельной части используйте `make bpf`, `make loader` или `make userspace`.
+
+## Запуск
+
+Запустите loader и оставьте его работающим, пока используется CLI. Для
+остановки нажмите Ctrl-C:
 
 ```bash
-bpftool gen skeleton eBPF_LSM_module.bpf.o > security.skel.h
+sudo ./bin/loader.elf
+```
+
+CLI принимает путь к файлу, имя пользователя или группы, необязательный
+параметр `-M` для добавления файла в управляемую map и маску доступа от 0 до 7:
+
+```bash
+sudo ./bin/userspace.elf <file> [-G] <name> [-M] <access_vector>
+```
+
+## Очистка артефактов сборки
+
+```bash
+make clean
 ```
