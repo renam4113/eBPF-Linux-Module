@@ -6,6 +6,11 @@
 #include <bpf/bpf_tracing.h>
 #include <bpf/bpf_core_read.h>
 
+#define BPF_MAY_APPEND 0x8
+#define BPF_PROT_READ  0x1
+#define BPF_PROT_WRITE 0x2
+#define BPF_PROT_EXEC  0x4
+#define BPF_MAP_SHARED 0x1
 #define FILE_MAY_EXEC  1
 #define FILE_MAY_WRITE 1 << 1
 #define FILE_MAY_READ  1 << 2
@@ -291,7 +296,35 @@ static __always_inline void submit_event(
 	bpf_ringbuf_submit(event, 0);
 }
 
+static __always_inline __u32 mask_to_requested(int mask)
+{
+	__u32 requested = 0;
 
+	if (mask & FILE_MAY_READ)  
+		requested |= FILE_MAY_READ;
+	if (mask & FILE_MAY_WRITE)  
+		requested |= FILE_MAY_WRITE;
+	if (mask & FILE_MAY_EXEC)   
+		requested |= FILE_MAY_EXEC;
+	if (mask & BPF_MAY_APPEND)
+		requested |= FILE_MAY_WRITE;
+
+	return requested;
+}
+
+static __always_inline __u32 prot_to_requested(unsigned long prot, unsigned long flags)
+{
+	__u32 requested = 0;
+
+	if (prot & BPF_PROT_READ)
+		requested |= FILE_MAY_READ;
+	if (prot & BPF_PROT_EXEC)
+		requested |= FILE_MAY_EXEC;
+	if ((prot & BPF_PROT_WRITE) && (flags & BPF_MAP_SHARED))
+		requested |= FILE_MAY_WRITE;
+
+	return requested;
+}
 
 // учесть ситуацию с запуском скрипта, например bash
 
@@ -415,27 +448,102 @@ int BPF_PROG(log_file_open, struct file *file, int ret)
 SEC("lsm/file_permission")
 int BPF_PROG(log_file_permission, struct file *file, int mask, int ret)
 {
-	if (ret || !file ||
-	    !(mask & (FILE_MAY_READ | FILE_MAY_WRITE | FILE_MAY_EXEC)))
+	struct inode *inode;
+	const struct cred *file_cred;
+	struct group_info *group_info;
+	struct file_key key = {};
+	__u32 uid, gid, owner_uid, owner_gid;
+	__u32 requested;
+	bool allowed;
+
+	if (ret || !file)
 		return ret;
 
-	submit_event(file, FILE_EVENT_PERMISSION, mask, DECISION_ALLOW);
-	return ret;
+	requested = mask_to_requested(mask);
+	if (!requested)
+		return ret;
+
+	inode = BPF_CORE_READ(file, f_inode);
+	file_cred = BPF_CORE_READ(file, f_cred);
+	if (!inode || !file_cred)
+		return -EACCES;
+
+	key.ino = BPF_CORE_READ(inode, i_ino);
+	key.dev = BPF_CORE_READ(inode, i_sb, s_dev);
+
+	if (!bpf_map_lookup_elem(&managed_files, &key))
+		return ret;   
+
+	uid_gid = bpf_get_current_uid_gid();
+	uid = (__u32)uid_gid;
+	gid = (__u32)(uid_gid >> 32);
+
+	owner_uid = BPF_CORE_READ(inode, i_uid.val);
+	owner_gid = BPF_CORE_READ(inode, i_gid.val);
+	group_info = BPF_CORE_READ(file_cred, group_info);
+
+	allowed = acl_allows(&key, uid, gid, owner_uid, owner_gid,
+			     group_info, requested);
+
+	submit_event(file, FILE_EVENT_PERMISSION, requested,
+		     allowed ? DECISION_ALLOW : DECISION_DENY);
+
+	return allowed ? ret : -EACCES;
+
 }
 
 
 // поправить
 SEC("lsm/mmap_file")
-int BPF_PROG(log_mmap_file, struct file *file, unsigned long reqprot,
-	     unsigned long prot, unsigned long flags, int ret)
+int BPF_PROG(log_mmap_file, struct file *file, unsigned long reqprot, unsigned long prot, unsigned long flags, int ret)
 {
-	(void)reqprot;
-	(void)flags;
-	if (ret || !file)
+	struct inode *inode;
+	const struct cred *file_cred;
+	struct group_info *group_info;
+	struct file_key key = {};
+	__u32 uid, gid, owner_uid, owner_gid;
+	__u32 requested;
+	__u64 uid_gid;
+	bool allowed;
+
+	(void)reqprot;   
+
+	if (ret)
 		return ret;
 
-	submit_event(file, FILE_EVENT_MMAP, prot, DECISION_ALLOW);
-	return ret;
+	if (!file)
+		return ret;   
+
+	requested = prot_to_requested(prot, flags);
+	if (!requested)
+		return ret;
+
+	inode = BPF_CORE_READ(file, f_inode);
+	file_cred = BPF_CORE_READ(file, f_cred);
+	if (!inode || !file_cred)
+		return -EACCES;
+
+	key.ino = BPF_CORE_READ(inode, i_ino);
+	key.dev = BPF_CORE_READ(inode, i_sb, s_dev);
+
+	if (!bpf_map_lookup_elem(&managed_files, &key))
+		return ret;   
+
+	uid_gid = bpf_get_current_uid_gid();
+	uid = (__u32)uid_gid;
+	gid = (__u32)(uid_gid >> 32);
+
+	owner_uid = BPF_CORE_READ(inode, i_uid.val);
+	owner_gid = BPF_CORE_READ(inode, i_gid.val);
+	group_info = BPF_CORE_READ(file_cred, group_info);
+
+	allowed = acl_allows(&key, uid, gid, owner_uid, owner_gid,
+			     group_info, requested);
+
+	submit_event(file, FILE_EVENT_MMAP, requested,
+		     allowed ? DECISION_ALLOW : DECISION_DENY);
+
+	return allowed ? ret : -EACCES;
 }
 
 char LICENSE[] SEC("license") = "GPL";
