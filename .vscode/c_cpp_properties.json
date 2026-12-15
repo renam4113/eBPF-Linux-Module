@@ -3,11 +3,11 @@
         {
             "name": "Linux",
             "includePath": [
-                "${workspaceFolder}/build",
+                "${workspaceFolder}/bin",
+                "${workspaceFolder}/include",
                 "${workspaceFolder}",
                 "/usr/include/**",
-                "/usr/include/bpf/**",
-                "/home/kali/Desktop/eBPFModule/**"
+                "/usr/include/bpf/**"
             ],
             "defines": [],
             "compilerPath": "/usr/bin/clang",
@@ -19,7 +19,8 @@
                 "-g",
                 "-Wall",
                 "-Werror",
-                "-I${workspaceFolder}/build",
+                "-I${workspaceFolder}/bin",
+                "-I${workspaceFolder}/include",
                 "-I${workspaceFolder}"
             ],
             "cStandard": "gnu17",

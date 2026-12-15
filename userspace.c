@@ -2,9 +2,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
-#include <sys/stat.h>
 #include "acl_record.h"
-#include "security_policy_loader.h"
+#include "security_policy_helper.h"
 
 int main(int argc, char **argv)
 {
@@ -87,22 +86,13 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    if(should_add_managed_file)
-        add_managed_file(file_path);
-
-    struct stat sb;
-
-    if(stat(file_path, &sb) == -1) {
-        perror("stat");
-        return 1;
+    if(should_add_managed_file && add_managed_file(file_path) != 0) {
+        return EXIT_FAILURE;
     }
 
-    addRUpdate_acl_record(
-        file_path,
-        name,
-        tag,
-        (__u8)access_vector
-    );
-    
-	return 0;
+    if(addRUpdate_acl_record(file_path, name, tag, (__u8)access_vector) != 0) {
+        return EXIT_FAILURE;
+    }
+
+    return EXIT_SUCCESS;
 }
