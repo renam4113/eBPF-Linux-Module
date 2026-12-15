@@ -6,6 +6,7 @@
 #include <pwd.h>
 #include <stdio.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 const char *managed_files_path = "/sys/fs/bpf/managed_files";
@@ -19,7 +20,7 @@ static int get_file_key(const char *file_path, struct stat *sb,
 		return -1;
 	}
 
-	key->dev = (__u64)sb->st_dev;
+	key->dev = ((__u64)major(sb->st_dev) << 20) | minor(sb->st_dev);
 	key->ino = (__u64)sb->st_ino;
 	return 0;
 }

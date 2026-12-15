@@ -37,27 +37,40 @@ static int handle_event(void *context, void *data, size_t data_size)
 {
 	const struct file_event *event = data;
 	const char *path;
+	FILE *log_file = context;
 
-	(void)context;
 	if (data_size < sizeof(*event)) {
 		fprintf(stderr, "Received a truncated file event\n");
 		return 0;
 	}
 
+	if (!log_file) {
+		fprintf(stderr, "Event log is not open\n");
+		return -EINVAL;
+	}
+
 	path = event->path[0] ? event->path : "<unavailable>";
-	printf("time_ns=%llu event=%s uid=%u gid=%u "
-	       "comm=%s mask=0x%x path=%s decision=%s\n",
-	       event->timestamp_ns, event_name(event->type), event->uid,
-	       event->gid, event->comm, event->access_mask, path,
-	       event->decision == DECISION_ALLOW ? "allow" : "deny");
-	fflush(stdout);
+	if (fprintf(log_file, "time_ns=%llu event=%s uid=%u gid=%u "
+		    "comm=%s mask=0x%x path=%s decision=%s\n",
+		    event->timestamp_ns, event_name(event->type), event->uid,
+		    event->gid, event->comm, event->access_mask, path,
+		    event->decision == DECISION_ALLOW ? "allow" : "deny") < 0) {
+		perror("fprintf event log");
+		return -EIO;
+	}
+	if (fflush(log_file) != 0) {
+		perror("fflush event log");
+		return -(errno ? errno : EIO);
+	}
+
 	return 0;
 }
 
 int main(void)
 {
-	struct eBPF_LSM_module_bpf *skel;
+	struct eBPF_LSM_module_bpf *skel = NULL;
 	struct ring_buffer *events = NULL;
+	FILE *log_file = NULL;
 	struct sigaction action = {
 		.sa_handler = handle_signal,
 	};
@@ -71,11 +84,17 @@ int main(void)
 		return EXIT_FAILURE;
 	}
 
+	log_file = fopen("./bin/module.log", "a");
+	if (!log_file) {
+		perror("fopen ./bin/module.log");
+		return EXIT_FAILURE;
+	}
+
 	skel = eBPF_LSM_module_bpf__open();
 	if (!skel) {
 		fprintf(stderr, "Failed to open BPF skeleton: %s\n",
 			strerror(errno));
-		return EXIT_FAILURE;
+		goto cleanup;
 	}
 
 	err = eBPF_LSM_module_bpf__load(skel);
@@ -93,7 +112,7 @@ int main(void)
 	}
 
 	events = ring_buffer__new(bpf_map__fd(skel->maps.events),
-				  handle_event, NULL, NULL);
+				  handle_event, log_file, NULL);
 	if (!events) {
 		fprintf(stderr, "Failed to create event ring buffer: %s\n",
 			strerror(errno));
@@ -115,7 +134,13 @@ int main(void)
 	}
 
 cleanup:
-	ring_buffer__free(events);
-	eBPF_LSM_module_bpf__destroy(skel);
+	if (events)
+		ring_buffer__free(events);
+	if (skel)
+		eBPF_LSM_module_bpf__destroy(skel);
+	if (log_file && fclose(log_file) != 0) {
+		perror("fclose event log");
+		result = EXIT_FAILURE;
+	}
 	return result;
 }

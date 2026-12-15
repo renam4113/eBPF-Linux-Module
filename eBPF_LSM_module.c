@@ -76,11 +76,12 @@ struct acl_create_group_scan {
 static long scan_create_acl_group(__u32 index, void *context)
 {
 	struct acl_create_group_scan *scan = context;
+	struct group_info *groups = scan->groups;
 	struct acl_record record = {};
 	__u8 full_permissions = ACL_PERM_MASK;
 	__u32 gid;
 
-	if (BPF_CORE_READ_INTO(&gid, scan->groups, gid[index].val)) {
+	if (BPF_CORE_READ_INTO(&gid, groups, gid[index].val)) {
 		scan->read_error = true;
 		return 1;
 	}
@@ -153,11 +154,12 @@ static __always_inline bool create_acl_records(
 static long scan_acl_group(__u32 index, void *context)
 {
 	struct acl_group_scan *scan = context;
+	struct group_info *groups = scan->groups;
 	struct acl_record key = {};
 	__u8 *permissions;
 	__u32 gid;
 
-	if (BPF_CORE_READ_INTO(&gid, scan->groups, gid[index].val)) {
+	if (BPF_CORE_READ_INTO(&gid, groups, gid[index].val)) {
 		scan->read_error = true;
 		return 1;
 	}
@@ -264,8 +266,7 @@ static __always_inline bool acl_allows(
 	return false;
 }
 
-static __always_inline void submit_event(
-	struct file *file,
+static __always_inline struct file_event *reserve_event(
 	enum File_event_type type,
 	__u32 access_mask,
 	enum Decision decision
@@ -273,11 +274,10 @@ static __always_inline void submit_event(
 {
 	struct file_event *event;
 	__u64 uid_gid;
-	long path_len;
 
 	event = bpf_ringbuf_reserve(&events, sizeof(*event), 0);
 	if (!event)
-		return;
+		return NULL;
 
 	__builtin_memset(event, 0, sizeof(*event));
 	event->timestamp_ns = bpf_ktime_get_ns();
@@ -289,9 +289,69 @@ static __always_inline void submit_event(
 	event->decision = decision;
 	bpf_get_current_comm(event->comm, sizeof(event->comm));
 
-	path_len = bpf_d_path(&file->f_path, event->path, sizeof(event->path));
-	if (path_len < 0)
-		event->path[0] = '\0';
+	return event;
+}
+
+static __always_inline void submit_event(
+	struct file *file,
+	enum File_event_type type,
+	__u32 access_mask,
+	enum Decision decision
+)
+{
+	struct file_event *event;
+	char path[FILE_EVENT_PATH_LEN] = {};
+
+	event = reserve_event(type, access_mask, decision);
+	if (!event)
+		return;
+
+	if (BPF_CORE_READ_STR_INTO(path, file,
+				   f_path.dentry, d_name.name) > 0)
+		__builtin_memcpy(event->path, path, sizeof(path));
+
+	bpf_ringbuf_submit(event, 0);
+}
+
+static __always_inline void submit_event_with_full_path(
+	struct file *file,
+	enum File_event_type type,
+	__u32 access_mask,
+	enum Decision decision
+)
+{
+	struct file_event *event;
+	char path[FILE_EVENT_PATH_LEN] = {};
+	long path_len;
+
+	event = reserve_event(type, access_mask, decision);
+	if (!event)
+		return;
+
+	path_len = bpf_d_path(&file->f_path, path, sizeof(path));
+	if (path_len > 0)
+		__builtin_memcpy(event->path, path, sizeof(path));
+
+	bpf_ringbuf_submit(event, 0);
+}
+
+// нейрошляпа, пока пусть будет
+static __always_inline void submit_exec_event(
+	struct linux_binprm *bprm,
+	enum File_event_type type,
+	__u32 access_mask,
+	enum Decision decision
+)
+{
+	struct file_event *event;
+	char path[FILE_EVENT_PATH_LEN] = {};
+
+	event = reserve_event(type, access_mask, decision);
+	if (!event)
+		return;
+
+	if (BPF_CORE_READ_STR_INTO(path, bprm, filename) > 0)
+		__builtin_memcpy(event->path, path, sizeof(path));
 
 	bpf_ringbuf_submit(event, 0);
 }
@@ -358,7 +418,8 @@ int BPF_PROG(
 	key.dev = BPF_CORE_READ(inode, i_sb, s_dev);
 
 	if (!bpf_map_lookup_elem(&managed_files, &key)) {
-		submit_event(file, FILE_EVENT_EXEC, FILE_MAY_EXEC, DECISION_ALLOW);
+		submit_exec_event(bprm, FILE_EVENT_EXEC, FILE_MAY_EXEC,
+				  DECISION_ALLOW);
 		return 0;
 	}
 
@@ -377,15 +438,15 @@ int BPF_PROG(
 	may_exec = acl_allows(&key, uid, gid, owner_uid, owner_gid,
 			      group_info, requested);
 
-	submit_event(
-		file, FILE_EVENT_EXEC, FILE_MAY_EXEC,
+	submit_exec_event(
+		bprm, FILE_EVENT_EXEC, FILE_MAY_EXEC,
 		may_exec ? DECISION_ALLOW : DECISION_DENY);
 
 	return may_exec ? ret : -EACCES;
 }
 
  
-SEC("lsm/file_open")
+SEC("lsm.s/file_open")
 int BPF_PROG(log_file_open, struct file *file, int ret)
 {
 	struct inode *inode;
@@ -426,20 +487,22 @@ int BPF_PROG(log_file_open, struct file *file, int ret)
 	if (f_mode & FMODE_CREATED) {
 		if (!create_acl_records(&key, owner_uid, owner_gid, group_info))
 			return -EACCES;
-		submit_event(file, FILE_EVENT_OPEN, requested, DECISION_ALLOW);
+		submit_event_with_full_path(file, FILE_EVENT_OPEN, requested,
+					    DECISION_ALLOW);
 		return 0;
 	}
 
 	if (!bpf_map_lookup_elem(&managed_files, &key)) {
-		submit_event(file, FILE_EVENT_OPEN, requested, DECISION_ALLOW);
+		submit_event_with_full_path(file, FILE_EVENT_OPEN, requested,
+					    DECISION_ALLOW);
 		return 0;
 	}
 
 	may_open = acl_allows(&key, uid, gid, owner_uid, owner_gid,
 			      group_info, requested);
 
-	submit_event(file, FILE_EVENT_OPEN, requested,
-		     may_open ? DECISION_ALLOW : DECISION_DENY);
+	submit_event_with_full_path(file, FILE_EVENT_OPEN, requested,
+				    may_open ? DECISION_ALLOW : DECISION_DENY);
 	return may_open ? 0 : -EACCES;
 }
 
@@ -474,7 +537,7 @@ int BPF_PROG(log_file_permission, struct file *file, int mask, int ret)
 	if (!bpf_map_lookup_elem(&managed_files, &key))
 		return ret;   
 
-	uid_gid = bpf_get_current_uid_gid();
+	__u64 uid_gid = bpf_get_current_uid_gid();
 	uid = (__u32)uid_gid;
 	gid = (__u32)(uid_gid >> 32);
 
@@ -493,7 +556,6 @@ int BPF_PROG(log_file_permission, struct file *file, int mask, int ret)
 }
 
 
-// поправить
 SEC("lsm/mmap_file")
 int BPF_PROG(log_mmap_file, struct file *file, unsigned long reqprot, unsigned long prot, unsigned long flags, int ret)
 {
