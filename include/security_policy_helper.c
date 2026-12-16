@@ -11,6 +11,8 @@
 const char *managed_files_path = "/sys/fs/bpf/managed_files";
 const char *acl_records_path = "/sys/fs/bpf/acl_records";
 const char *users_tag_path = "/sys/fs/bpf/users_tag";
+const char *subject_topics_path = "/sys/fs/bpf/subject_topics";
+const char *file_topics_path    = "/sys/fs/bpf/file_topics";
 
 static int get_file_key(const char *file_path, struct stat *sb,
 			struct file_key *key)
@@ -228,5 +230,76 @@ cleanup:
 		close(acl_fd);
 	if (files_fd >= 0)
 		close(files_fd);
+	return result;
+}
+
+
+int set_subject_topics(const char *name, __u64 topics)
+{
+	struct passwd *pw;
+	__u32 uid;
+	int fd;
+	int result = -1;
+
+	if (geteuid() != 0) {
+		fprintf(stderr, "Only root can change subject topics.\n");
+		return -1;
+	}
+
+	errno = 0;
+	pw = getpwnam(name);
+	if (!pw) {
+		if (errno == 0)
+			fprintf(stderr, "User '%s' not found.\n", name);
+		else
+			perror("getpwnam");
+		return -1;
+	}
+	uid = (__u32)pw->pw_uid;
+
+	fd = bpf_obj_get(subject_topics_path);
+	if (fd < 0) {
+		perror("bpf_obj_get subject_topics");
+		return -1;
+	}
+
+	if (bpf_map_update_elem(fd, &uid, &topics, BPF_ANY) != 0)
+		perror("bpf_map_update_elem subject_topics");
+	else
+		result = 0;
+
+	close(fd);
+	return result;
+}
+
+int set_file_topics(const char *file_path, __u64 topics)
+{
+	struct stat sb;
+	struct file_key key;
+	int fd;
+	int result = -1;
+
+	if (get_file_key(file_path, &sb, &key) != 0)
+		return -1;
+
+	if (geteuid() != 0 && geteuid() != sb.st_uid) {
+		fprintf(stderr,
+			"Only the file owner or root can set topics: %s\n",
+			file_path);
+		return -1;
+	}
+
+	fd = bpf_obj_get(file_topics_path);
+	if (fd < 0) {
+		perror("bpf_obj_get file_topics");
+		return -1;
+	}
+
+	if (bpf_map_update_elem(fd, &key, &topics, BPF_ANY) != 0)
+		perror("bpf_map_update_elem file_topics");
+	else
+		result = 0;
+
+	close(fd);
 	return result;
 }

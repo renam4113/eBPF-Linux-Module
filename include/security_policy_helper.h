@@ -7,6 +7,12 @@ extern const char *managed_files_path;
 extern const char *acl_records_path;
 extern const char *users_tag_path;
 
+extern const char *subject_topics_path;
+extern const char *file_topics_path;
+
+int set_subject_topics(const char *name, __u64 topics);
+int set_file_topics(const char *file_path, __u64 topics);
+
 
 int addRUpdate_acl_record(
     const char *file_path,

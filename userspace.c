@@ -7,6 +7,27 @@
 
 int main(int argc, char **argv)
 {
+    if (argc >= 2 && (strcmp(argv[1], "--topics-user") == 0 ||
+                  strcmp(argv[1], "--topics-file") == 0)) {
+    bool is_user = strcmp(argv[1], "--topics-user") == 0;
+    unsigned long long mask;
+    char *endp;
+
+    if (argc != 4) {
+        fprintf(stderr, "Usage: %s %s <name-or-path> <mask>\n",
+                argv[0], is_user ? "--topics-user" : "--topics-file");
+        return 1;
+    }
+    mask = strtoull(argv[3], &endp, 0);
+    if (endp == argv[3] || *endp != '\0') {
+        fprintf(stderr, "Error: mask must be a number\n");
+        return 1;
+    }
+    return (is_user ? set_subject_topics(argv[2], (__u64)mask)
+                    : set_file_topics(argv[2], (__u64)mask)) == 0
+               ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
     if(argc == 2 && strcmp(argv[1], "--help") == 0) {
         printf("Usage: %s <file> [-G] <name> [-M] <access_vector>\n", argv[0]);
         printf("  <file>: Path to the file to update policy for\n");
