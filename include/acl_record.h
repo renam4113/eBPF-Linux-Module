@@ -25,6 +25,11 @@ struct file_key {
     __u64 ino;
 };
 
+struct security_label {
+    __u32 confidentiality;
+    __u64 rubrics;
+};
+
 struct acl_record{
     struct file_key file;
     __u32 id;
@@ -53,7 +58,7 @@ struct acl_access_request {
 bool create_acl_records(
 	void *acl_records_map,
 	void *managed_files_map,
-	void *users_tag_map,
+	void *users_map,
 	const struct acl_create_request *request
 );
 

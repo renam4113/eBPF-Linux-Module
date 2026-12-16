@@ -14,7 +14,7 @@ struct mac_access_request{
 };
 
 bool mac_allows(
-    void *users_tag_map,
+    void *users_map,
     void *managed_files_map,
     const struct mac_access_request *request
 );

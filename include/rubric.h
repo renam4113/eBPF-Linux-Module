@@ -15,8 +15,8 @@ struct rubric_access_request {
 };
 
 bool rubric_allows(
-	void *file_topics_map,
-	void *subject_topics_map,
+	void *managed_files_map,
+	void *users_map,
 	const struct rubric_access_request *request
 );
 

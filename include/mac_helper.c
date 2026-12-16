@@ -5,7 +5,7 @@
 #include "security_policy_helper.h"
 
 bool mac_allows(
-    void *users_tag_map,
+    void *users_map,
     void *managed_files_map,
     const struct mac_access_request *request
 ){
@@ -13,18 +13,22 @@ bool mac_allows(
     __u32 uid = request->user_uid;
     __u32 permission = request->requested;
 
-    __u32 *file_tag = bpf_map_lookup_elem(managed_files_map, &file);
-    if (!file_tag)
+    struct security_label *file_label =
+        bpf_map_lookup_elem(managed_files_map, &file);
+    if (!file_label)
         return true;
 
-    __u32 *user_tag = bpf_map_lookup_elem(users_tag_map, &uid);
-    if (!user_tag)
+    struct security_label *user_label =
+        bpf_map_lookup_elem(users_map, &uid);
+    if (!user_label)
         return false;
 
-    if ((permission & FILE_MAY_READ) && *user_tag < *file_tag)
+    if ((permission & FILE_MAY_READ) &&
+        user_label->confidentiality < file_label->confidentiality)
         return false;
 
-    if ((permission & FILE_MAY_WRITE) && *user_tag > *file_tag)
+    if ((permission & FILE_MAY_WRITE) &&
+        user_label->confidentiality > file_label->confidentiality)
         return false;
 
     return true;

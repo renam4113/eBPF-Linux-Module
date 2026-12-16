@@ -10,9 +10,7 @@
 
 const char *managed_files_path = "/sys/fs/bpf/managed_files";
 const char *acl_records_path = "/sys/fs/bpf/acl_records";
-const char *users_tag_path = "/sys/fs/bpf/users_tag";
-const char *subject_topics_path = "/sys/fs/bpf/subject_topics";
-const char *file_topics_path    = "/sys/fs/bpf/file_topics";
+const char *users_path = "/sys/fs/bpf/users";
 
 static int get_file_key(const char *file_path, struct stat *sb,
 			struct file_key *key)
@@ -31,7 +29,10 @@ int add_managed_file(const char *file_path)
 {
 	struct stat sb;
 	struct file_key key;
-	__u32 value = 1;
+	struct security_label value = {
+		.confidentiality = 1,
+		.rubrics = 0,
+	};
 	int map_fd;
 	int result = -1;
 
@@ -65,6 +66,10 @@ int updateUserTag(const char *name, __u32 tag)
 {
 	struct passwd *pw;
 	__u32 uid;
+	struct security_label label = {
+		.confidentiality = tag,
+		.rubrics = 0,
+	};
 	int map_fd;
 	int result = -1;
 
@@ -84,14 +89,17 @@ int updateUserTag(const char *name, __u32 tag)
 	}
 	uid = (__u32)pw->pw_uid;
 
-	map_fd = bpf_obj_get(users_tag_path);
+	map_fd = bpf_obj_get(users_path);
 	if (map_fd < 0) {
-		perror("bpf_obj_get users_tag");
+		perror("bpf_obj_get users");
 		return -1;
 	}
 
-	if (bpf_map_update_elem(map_fd, &uid, &tag, BPF_ANY) != 0)
-		perror("bpf_map_update_elem users_tag");
+	if (bpf_map_lookup_elem(map_fd, &uid, &label) == 0)
+		label.confidentiality = tag;
+
+	if (bpf_map_update_elem(map_fd, &uid, &label, BPF_ANY) != 0)
+		perror("bpf_map_update_elem users");
 	else
 		result = 0;
 
@@ -103,7 +111,7 @@ int updateFileTag(const char *file_path, __u32 tag)
 {
 	struct stat sb;
 	struct file_key key;
-	__u32 existing_tag;
+	struct security_label label;
 	int map_fd;
 	int result = -1;
 
@@ -121,7 +129,7 @@ int updateFileTag(const char *file_path, __u32 tag)
 		return -1;
 	}
 
-	if (bpf_map_lookup_elem(map_fd, &key, &existing_tag) != 0) {
+	if (bpf_map_lookup_elem(map_fd, &key, &label) != 0) {
 		if (errno == ENOENT)
 			fprintf(stderr, "File is not managed by policy: %s\n",
 				file_path);
@@ -131,7 +139,8 @@ int updateFileTag(const char *file_path, __u32 tag)
 		return -1;
 	}
 
-	if (bpf_map_update_elem(map_fd, &key, &tag, BPF_ANY) != 0)
+	label.confidentiality = tag;
+	if (bpf_map_update_elem(map_fd, &key, &label, BPF_ANY) != 0)
 		perror("bpf_map_update_elem managed_files");
 	else
 		result = 0;
@@ -147,7 +156,7 @@ int addRUpdate_acl_record(const char *file_path, const char *name,
 	struct file_key key;
 	struct acl_record record;
 	__u32 id;
-	__u32 value;
+	struct security_label value;
 	int files_fd = -1;
 	int acl_fd = -1;
 	int result = -1;
@@ -238,6 +247,10 @@ int set_subject_topics(const char *name, __u64 topics)
 {
 	struct passwd *pw;
 	__u32 uid;
+	struct security_label label = {
+		.confidentiality = 1,
+		.rubrics = topics,
+	};
 	int fd;
 	int result = -1;
 
@@ -257,14 +270,17 @@ int set_subject_topics(const char *name, __u64 topics)
 	}
 	uid = (__u32)pw->pw_uid;
 
-	fd = bpf_obj_get(subject_topics_path);
+	fd = bpf_obj_get(users_path);
 	if (fd < 0) {
-		perror("bpf_obj_get subject_topics");
+		perror("bpf_obj_get users");
 		return -1;
 	}
 
-	if (bpf_map_update_elem(fd, &uid, &topics, BPF_ANY) != 0)
-		perror("bpf_map_update_elem subject_topics");
+	if (bpf_map_lookup_elem(fd, &uid, &label) == 0)
+		label.rubrics = topics;
+
+	if (bpf_map_update_elem(fd, &uid, &label, BPF_ANY) != 0)
+		perror("bpf_map_update_elem users");
 	else
 		result = 0;
 
@@ -276,27 +292,37 @@ int set_file_topics(const char *file_path, __u64 topics)
 {
 	struct stat sb;
 	struct file_key key;
+	struct security_label label;
 	int fd;
 	int result = -1;
 
 	if (get_file_key(file_path, &sb, &key) != 0)
 		return -1;
 
-	if (geteuid() != 0 && geteuid() != sb.st_uid) {
-		fprintf(stderr,
-			"Only the file owner or root can set topics: %s\n",
-			file_path);
+	if (geteuid() != 0) {
+		fprintf(stderr, "Only root can set file topics: %s\n", file_path);
 		return -1;
 	}
 
-	fd = bpf_obj_get(file_topics_path);
+	fd = bpf_obj_get(managed_files_path);
 	if (fd < 0) {
-		perror("bpf_obj_get file_topics");
+		perror("bpf_obj_get managed_files");
 		return -1;
 	}
 
-	if (bpf_map_update_elem(fd, &key, &topics, BPF_ANY) != 0)
-		perror("bpf_map_update_elem file_topics");
+	if (bpf_map_lookup_elem(fd, &key, &label) != 0) {
+		if (errno == ENOENT)
+			fprintf(stderr, "File is not managed by policy: %s\n",
+				file_path);
+		else
+			perror("bpf_map_lookup_elem managed_files");
+		close(fd);
+		return -1;
+	}
+
+	label.rubrics = topics;
+	if (bpf_map_update_elem(fd, &key, &label, BPF_ANY) != 0)
+		perror("bpf_map_update_elem managed_files");
 	else
 		result = 0;
 
