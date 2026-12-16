@@ -53,6 +53,7 @@ struct acl_access_request {
 bool create_acl_records(
 	void *acl_records_map,
 	void *managed_files_map,
+	void *users_tag_map,
 	const struct acl_create_request *request
 );
 

@@ -68,6 +68,7 @@ static long scan_create_acl_group(__u32 index, void *context)
 bool create_acl_records(
 	void *acl_records_map,
 	void *managed_files_map,
+	void *users_tag_map,
 	const struct acl_create_request *request
 )
 {
@@ -77,10 +78,15 @@ bool create_acl_records(
 	struct group_info *group_info = request->group_info;
 	struct acl_record record = {};
 	__u8 full_permissions = ACL_PERM_MASK;
-	__u8 managed = 1;
+	__u32 managed = 1;
+	__u32 *owner_tag;
 	struct acl_create_group_scan scan = {};
 	int group_count;
 	long iterations;
+
+	owner_tag = bpf_map_lookup_elem(users_tag_map, &owner_uid);
+	if (owner_tag)
+		managed = *owner_tag;
 
 	record.file = *file;
 	record.id = owner_uid;

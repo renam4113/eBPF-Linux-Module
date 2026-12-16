@@ -1,5 +1,4 @@
 #include "file_event.h"
-
 #include <bpf/libbpf.h>
 #include <errno.h>
 #include <signal.h>
