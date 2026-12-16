@@ -303,3 +303,55 @@ int set_file_topics(const char *file_path, __u64 topics)
 	close(fd);
 	return result;
 }
+
+int parse_topics(const char *text, __u64 *mask)
+{
+	char buf[256];
+	char *save = NULL;
+	char *tok;
+	__u64 m = 0;
+
+	if (!text || !mask || text[0] == '\0')
+		return -1;
+
+
+	if (isdigit((unsigned char)text[0]) ||
+	    (text[0] == '0' && (text[1] == 'x' || text[1] == 'X'))) {
+		char *endp;
+		unsigned long long v = strtoull(text, &endp, 0);
+
+		if (endp == text || *endp != '\0')
+			return -1;
+		*mask = (__u64)v;
+		return 0;
+	}
+
+	
+	if (strlen(text) >= sizeof(buf))
+		return -1;
+	strncpy(buf, text, sizeof(buf) - 1);
+	buf[sizeof(buf) - 1] = '\0';
+
+	for (tok = strtok_r(buf, ",", &save); tok;
+	     tok = strtok_r(NULL, ",", &save)) {
+		char *end;
+
+		while (isspace((unsigned char)*tok))
+			tok++;
+		end = tok + strlen(tok);
+		while (end > tok && isspace((unsigned char)end[-1]))
+			*--end = '\0';
+
+		if (strcmp(tok, "manager") == 0)
+			m |= RUBRIC_MANAGER;
+		else if (strcmp(tok, "developer") == 0)
+			m |= RUBRIC_DEVELOPER;
+		else if (strcmp(tok, "admin") == 0)
+			m |= RUBRIC_ADMIN;
+		else
+			return -1;
+	}
+
+	*mask = m;
+	return 0;
+}
