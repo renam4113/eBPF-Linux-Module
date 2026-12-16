@@ -11,8 +11,8 @@ BPF_EVENT_OBJ = $(BIN)/file_event.bpf.o
 BPF_RUBRIC_OBJ = $(BIN)/rubric.bpf.o
 BPF_MAC_OBJ = $(BIN)/mac_helper.bpf.o
 SKELETON = include/security.skel.h
-LOADER = $(BIN)/loader.elf
-USERSPACE = $(BIN)/userspace.elf
+LOADER = $(BIN)/bpf_loader.elf
+USERSPACE = $(BIN)/bpf_manager.elf
 
 INCLUDES = -I. -Iinclude -I/usr/include/$(shell gcc -print-multiarch)
 CFLAGS = -O2 -g -Wall -Wextra

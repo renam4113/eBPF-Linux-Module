@@ -1,0 +1,85 @@
+# Тестовый сценарий для двух папок на рабочем Desktop
+
+# Предварительно создайте структуру:
+# $ mkdir -p "$HOME/Desktop/Public_Folder/nested" "$HOME/Desktop/Secret_Folder/nested"
+# $ printf 'public\n' > "$HOME/Desktop/Public_Folder/public.txt"
+# $ printf 'secret\n' > "$HOME/Desktop/Secret_Folder/secret.txt"
+# $ printf 'nested public\n' > "$HOME/Desktop/Public_Folder/nested/public.txt"
+# $ printf 'nested secret\n' > "$HOME/Desktop/Secret_Folder/nested/secret.txt"
+
+# Запускайте все команды для изменения политики с правами root.
+# Имя текущего пользователя подставляется как $TEST_USER.
+TEST_USER="$(id -un)"
+TEST_USER_LOW="nobody"
+
+# Запросить метки конфиденциальности и рубрики:
+sudo ./bin/bpf_manager.elf --label-user "$TEST_USER"
+sudo ./bin/bpf_manager.elf --label-user "$TEST_USER_LOW"
+sudo ./bin/bpf_manager.elf --label-file "$HOME/Desktop/Public_Folder/public.txt"
+sudo ./bin/bpf_manager.elf --label-file "$HOME/Desktop/Secret_Folder/secret.txt"
+
+# 1. Настройка меток конфиденциальности пользователей.
+# Пользователь $TEST_USER имеет базовый уровень 1.
+# Nobody имеет уровень 3.
+sudo ./bin/bpf_manager.elf --tag-user "$TEST_USER" 1
+sudo ./bin/bpf_manager.elf --tag-user "$TEST_USER_LOW" 3
+
+# 2. Настройка рубрик пользователей.
+# Битовые маски рубрик условные: 1 и 2.
+sudo ./bin/bpf_manager.elf --topics-user "$TEST_USER" 1
+sudo ./bin/bpf_manager.elf --topics-user "$TEST_USER_LOW" 2
+
+# 3. Добавление папок и вложенных файлов в monitoring.
+# Новым объектам назначается метка конфиденциальности 1 и маска рубрик 0,
+# поэтому ниже обязательно задайте нужные метки и рубрики.
+sudo ./bin/bpf_manager.elf "$HOME/Desktop/Public_Folder" "$TEST_USER" -M 7
+sudo ./bin/bpf_manager.elf "$HOME/Desktop/Public_Folder/public.txt" "$TEST_USER" -M 7
+sudo ./bin/bpf_manager.elf "$HOME/Desktop/Public_Folder/nested" "$TEST_USER" -M 7
+sudo ./bin/bpf_manager.elf "$HOME/Desktop/Public_Folder/nested/public.txt" "$TEST_USER" -M 7
+
+sudo ./bin/bpf_manager.elf "$HOME/Desktop/Secret_Folder" "$TEST_USER" -M 7
+sudo ./bin/bpf_manager.elf "$HOME/Desktop/Secret_Folder/secret.txt" "$TEST_USER" -M 7
+sudo ./bin/bpf_manager.elf "$HOME/Desktop/Secret_Folder/nested" "$TEST_USER" -M 7
+sudo ./bin/bpf_manager.elf "$HOME/Desktop/Secret_Folder/nested/secret.txt" "$TEST_USER" -M 7
+
+# 4. Метки конфиденциальности объектов.
+sudo ./bin/bpf_manager.elf --tag-file "$HOME/Desktop/Public_Folder" 1
+sudo ./bin/bpf_manager.elf --tag-file "$HOME/Desktop/Public_Folder/public.txt" 1
+sudo ./bin/bpf_manager.elf --tag-file "$HOME/Desktop/Public_Folder/nested" 1
+sudo ./bin/bpf_manager.elf --tag-file "$HOME/Desktop/Public_Folder/nested/public.txt" 1
+
+sudo ./bin/bpf_manager.elf --tag-file "$HOME/Desktop/Secret_Folder" 3
+sudo ./bin/bpf_manager.elf --tag-file "$HOME/Desktop/Secret_Folder/secret.txt" 3
+sudo ./bin/bpf_manager.elf --tag-file "$HOME/Desktop/Secret_Folder/nested" 3
+sudo ./bin/bpf_manager.elf --tag-file "$HOME/Desktop/Secret_Folder/nested/secret.txt" 3
+
+# 5. Мультирубрики объектов.
+sudo ./bin/bpf_manager.elf --topics-file "$HOME/Desktop/Public_Folder" 1
+sudo ./bin/bpf_manager.elf --topics-file "$HOME/Desktop/Public_Folder/public.txt" 1
+sudo ./bin/bpf_manager.elf --topics-file "$HOME/Desktop/Public_Folder/nested" 1
+sudo ./bin/bpf_manager.elf --topics-file "$HOME/Desktop/Public_Folder/nested/public.txt" 1
+
+sudo ./bin/bpf_manager.elf --topics-file "$HOME/Desktop/Secret_Folder" 2
+sudo ./bin/bpf_manager.elf --topics-file "$HOME/Desktop/Secret_Folder/secret.txt" 2
+sudo ./bin/bpf_manager.elf --topics-file "$HOME/Desktop/Secret_Folder/nested" 2
+sudo ./bin/bpf_manager.elf --topics-file "$HOME/Desktop/Secret_Folder/nested/secret.txt" 2
+
+# 6. ACL для пользователей.
+# Для явных deny- и allow-проверок задайте разные маски.
+sudo ./bin/bpf_manager.elf "$HOME/Desktop/Public_Folder/public.txt" "$TEST_USER" 7
+sudo ./bin/bpf_manager.elf "$HOME/Desktop/Public_Folder/nested/public.txt" "$TEST_USER" 7
+sudo ./bin/bpf_manager.elf "$HOME/Desktop/Secret_Folder/secret.txt" "$TEST_USER_LOW" 7
+sudo ./bin/bpf_manager.elf "$HOME/Desktop/Secret_Folder/nested/secret.txt" "$TEST_USER_LOW" 7
+
+# ACL-запрет для $TEST_USER при положительных MAC и рубриках:
+sudo ./bin/bpf_manager.elf "$HOME/Desktop/Public_Folder/public.txt" "$TEST_USER" 0
+sudo ./bin/bpf_manager.elf "$HOME/Desktop/Secret_Folder/secret.txt" "$TEST_USER" 0
+
+# Тестовые действия в первом терминале запустите с правами пользователя.
+# Разрешённые примеры:
+# $ cat "$HOME/Desktop/Public_Folder/public.txt"
+# $ su -s /bin/sh -c "cat \"$HOME/Desktop/Secret_Folder/secret.txt\"" "$TEST_USER_LOW"
+
+# Ожидаемые запрещённые примеры:
+# $ cat "$HOME/Desktop/Secret_Folder/secret.txt"
+# $ su -s /bin/sh -c "cat \"$HOME/Desktop/Public_Folder/public.txt\"" "$TEST_USER_LOW"

@@ -93,8 +93,8 @@ int BPF_PROG(
 	key.dev = BPF_CORE_READ(inode, i_sb, s_dev);
 
 	if (!bpf_map_lookup_elem(&managed_files, &key)) {
-		submit_exec_event(&events, bprm, FILE_EVENT_EXEC, FILE_MAY_EXEC,
-				  DECISION_ALLOW);
+		submit_exec_event(&events, bprm, FILE_EVENT_EXEC,
+				  FILE_EVENT_REQUEST(FILE_MAY_EXEC, ""), DECISION_ALLOW);
 		return 0;
 	}
 
@@ -132,12 +132,25 @@ int BPF_PROG(
 		.requested = requested,
 	};
 
-	may_exec = acl_allows(&acl_records, &acl_request) &&
-		   mac_allows(&users, &managed_files, &mac_request) &&
-		   rubric_allows(&managed_files, &users, &rubric_request);
+	bool acl_allowed = acl_allows(&acl_records, &acl_request);
+	bool mac_allowed = mac_allows(&users, &managed_files, &mac_request);
+	bool rubric_allowed =
+		rubric_allows(&managed_files, &users, &rubric_request);
+	const char *deny_reason = "";
+
+	may_exec = acl_allowed && mac_allowed && rubric_allowed;
+	if (!may_exec) {
+		if (!acl_allowed)
+			deny_reason = "ACL denied access";
+		else if (!mac_allowed)
+			deny_reason = "mandatory confidentiality policy denied access";
+		else
+			deny_reason = "rubric policy denied access";
+	}
 
 	submit_exec_event(
-		&events, bprm, FILE_EVENT_EXEC, FILE_MAY_EXEC,
+		&events, bprm, FILE_EVENT_EXEC,
+		FILE_EVENT_REQUEST(FILE_MAY_EXEC, deny_reason),
 		may_exec ? DECISION_ALLOW : DECISION_DENY);
 
 	return may_exec ? 0 : -EACCES;
@@ -193,14 +206,14 @@ int BPF_PROG(log_file_open, struct file *file, int ret)
 					&users, &acl_create))
 			return -EACCES;
 
-		submit_file_event(&events, file, FILE_EVENT_OPEN, requested,
-				  DECISION_ALLOW);
+		submit_file_event(&events, file, FILE_EVENT_OPEN,
+				  FILE_EVENT_REQUEST(requested, ""), DECISION_ALLOW);
 		return 0;
 	}
 
 	if (!bpf_map_lookup_elem(&managed_files, &key)) {
-		submit_file_event(&events, file, FILE_EVENT_OPEN, requested,
-				  DECISION_ALLOW);
+		submit_file_event(&events, file, FILE_EVENT_OPEN,
+				  FILE_EVENT_REQUEST(requested, ""), DECISION_ALLOW);
 		return 0;
 	}
 
@@ -224,11 +237,24 @@ int BPF_PROG(log_file_open, struct file *file, int ret)
 		.requested = requested,
 	};
 
-	may_open = acl_allows(&acl_records, &acl_request) &&
-		   mac_allows(&users, &managed_files, &mac_request) &&
-		   rubric_allows(&managed_files, &users, &rubric_request);
+	bool acl_allowed = acl_allows(&acl_records, &acl_request);
+	bool mac_allowed = mac_allows(&users, &managed_files, &mac_request);
+	bool rubric_allowed =
+		rubric_allows(&managed_files, &users, &rubric_request);
+	const char *deny_reason = "";
 
-	submit_file_event(&events, file, FILE_EVENT_OPEN, requested,
+	may_open = acl_allowed && mac_allowed && rubric_allowed;
+	if (!may_open) {
+		if (!acl_allowed)
+			deny_reason = "ACL denied access";
+		else if (!mac_allowed)
+			deny_reason = "mandatory confidentiality policy denied access";
+		else
+			deny_reason = "rubric policy denied access";
+	}
+
+	submit_file_event(&events, file, FILE_EVENT_OPEN,
+			  FILE_EVENT_REQUEST(requested, deny_reason),
 			  may_open ? DECISION_ALLOW : DECISION_DENY);
 	return may_open ? 0 : -EACCES;
 }
@@ -293,11 +319,24 @@ int BPF_PROG(log_file_permission, struct file *file, int mask, int ret)
 		.requested = requested,
 	};
 
-	allowed = acl_allows(&acl_records, &acl_request) &&
-		  mac_allows(&users, &managed_files, &mac_request) &&
-		  rubric_allows(&managed_files, &users, &rubric_request);
+	bool acl_allowed = acl_allows(&acl_records, &acl_request);
+	bool mac_allowed = mac_allows(&users, &managed_files, &mac_request);
+	bool rubric_allowed =
+		rubric_allows(&managed_files, &users, &rubric_request);
+	const char *deny_reason = "";
 
-	submit_file_event(&events, file, FILE_EVENT_PERMISSION, requested,
+	allowed = acl_allowed && mac_allowed && rubric_allowed;
+	if (!allowed) {
+		if (!acl_allowed)
+			deny_reason = "ACL denied access";
+		else if (!mac_allowed)
+			deny_reason = "mandatory confidentiality policy denied access";
+		else
+			deny_reason = "rubric policy denied access";
+	}
+
+	submit_file_event(&events, file, FILE_EVENT_PERMISSION,
+			  FILE_EVENT_REQUEST(requested, deny_reason),
 			  allowed ? DECISION_ALLOW : DECISION_DENY);
 
 	return allowed ? ret : -EACCES;
@@ -368,11 +407,24 @@ int BPF_PROG(log_mmap_file, struct file *file, unsigned long reqprot, unsigned l
 		.requested = requested,
 	};
 
-	allowed = acl_allows(&acl_records, &acl_request) &&
-		  mac_allows(&users, &managed_files, &mac_request) &&
-		  rubric_allows(&managed_files, &users, &rubric_request);
+	bool acl_allowed = acl_allows(&acl_records, &acl_request);
+	bool mac_allowed = mac_allows(&users, &managed_files, &mac_request);
+	bool rubric_allowed =
+		rubric_allows(&managed_files, &users, &rubric_request);
+	const char *deny_reason = "";
 
-	submit_file_event(&events, file, FILE_EVENT_MMAP, requested,
+	allowed = acl_allowed && mac_allowed && rubric_allowed;
+	if (!allowed) {
+		if (!acl_allowed)
+			deny_reason = "ACL denied access";
+		else if (!mac_allowed)
+			deny_reason = "mandatory confidentiality policy denied access";
+		else
+			deny_reason = "rubric policy denied access";
+	}
+
+	submit_file_event(&events, file, FILE_EVENT_MMAP,
+			  FILE_EVENT_REQUEST(requested, deny_reason),
 			  allowed ? DECISION_ALLOW : DECISION_DENY);
 
 	return allowed ? ret : -EACCES;

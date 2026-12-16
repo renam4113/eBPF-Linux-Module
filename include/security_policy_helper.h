@@ -28,6 +28,16 @@ int updateFileTag(
     __u32 tag
 );
 
+int getUserLabel(
+    const char *name,
+    struct security_label *label
+);
+
+int getFileLabel(
+    const char *file_path,
+    struct security_label *label
+);
+
 int add_managed_file(const char *file_path);
 
 #endif

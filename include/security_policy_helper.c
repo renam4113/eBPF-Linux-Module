@@ -1,10 +1,12 @@
 #include "security_policy_helper.h"
-
+#include "rubric.h"
 #include <bpf/bpf.h>
+#include <ctype.h>
 #include <errno.h>
 #include <grp.h>
 #include <pwd.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -144,6 +146,79 @@ int updateFileTag(const char *file_path, __u32 tag)
 		perror("bpf_map_update_elem managed_files");
 	else
 		result = 0;
+
+	close(map_fd);
+	return result;
+}
+
+int getUserLabel(const char *name, struct security_label *label)
+{
+	struct passwd *pw;
+	__u32 uid;
+	int map_fd;
+	int result = -1;
+
+	if (!label)
+		return -1;
+
+	errno = 0;
+	pw = getpwnam(name);
+	if (!pw) {
+		if (errno == 0)
+			fprintf(stderr, "User '%s' not found.\n", name);
+		else
+			perror("getpwnam");
+		return -1;
+	}
+	uid = (__u32)pw->pw_uid;
+
+	map_fd = bpf_obj_get(users_path);
+	if (map_fd < 0) {
+		perror("bpf_obj_get users");
+		return -1;
+	}
+
+	if (bpf_map_lookup_elem(map_fd, &uid, label) == 0)
+		result = 0;
+	else {
+		if (errno == ENOENT)
+			fprintf(stderr, "Security label for user '%s' is not set.\n",
+				name);
+		else
+			perror("bpf_map_lookup_elem users");
+	}
+
+	close(map_fd);
+	return result;
+}
+
+int getFileLabel(const char *file_path, struct security_label *label)
+{
+	struct stat sb;
+	struct file_key key;
+	int map_fd;
+	int result = -1;
+
+	if (!label)
+		return -1;
+	if (get_file_key(file_path, &sb, &key) != 0)
+		return -1;
+
+	map_fd = bpf_obj_get(managed_files_path);
+	if (map_fd < 0) {
+		perror("bpf_obj_get managed_files");
+		return -1;
+	}
+
+	if (bpf_map_lookup_elem(map_fd, &key, label) == 0)
+		result = 0;
+	else {
+		if (errno == ENOENT)
+			fprintf(stderr, "File is not managed by policy: %s\n",
+				file_path);
+		else
+			perror("bpf_map_lookup_elem managed_files");
+	}
 
 	close(map_fd);
 	return result;

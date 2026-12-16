@@ -7,6 +7,27 @@
 
 int main(int argc, char **argv)
 {
+    if (argc >= 2 && (strcmp(argv[1], "--label-user") == 0 ||
+                      strcmp(argv[1], "--label-file") == 0)) {
+        bool is_user = strcmp(argv[1], "--label-user") == 0;
+        struct security_label label;
+
+        if (argc != 3) {
+            fprintf(stderr, "Usage: %s %s <name-or-path>\n",
+                    argv[0], is_user ? "--label-user" : "--label-file");
+            return 1;
+        }
+        if (is_user
+                ? getUserLabel(argv[2], &label) != 0
+                : getFileLabel(argv[2], &label) != 0)
+            return EXIT_FAILURE;
+
+        printf("confidentiality=%u rubrics=0x%llx\n",
+               label.confidentiality,
+               (unsigned long long)label.rubrics);
+        return EXIT_SUCCESS;
+    }
+
     if (argc >= 2 && (strcmp(argv[1], "--tag-user") == 0 ||
                       strcmp(argv[1], "--tag-file") == 0)) {
         bool is_user = strcmp(argv[1], "--tag-user") == 0;
@@ -51,6 +72,8 @@ int main(int argc, char **argv)
 
     if(argc == 2 && strcmp(argv[1], "--help") == 0) {
         printf("Usage: %s <file> [-G] <name> [-M] <access_vector>\n", argv[0]);
+        printf("       %s --label-user <name>\n", argv[0]);
+        printf("       %s --label-file <path>\n", argv[0]);
         printf("       %s --tag-user <name> <confidentiality>\n", argv[0]);
         printf("       %s --tag-file <path> <confidentiality>\n", argv[0]);
         printf("       %s --topics-user <name> <rubric_mask>\n", argv[0]);

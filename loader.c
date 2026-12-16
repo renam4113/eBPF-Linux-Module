@@ -19,13 +19,13 @@ static const char *event_name(enum File_event_type type)
 {
 	switch (type) {
 	case FILE_EVENT_OPEN:
-		return "open";
+		return "lsm/file_open";
 	case FILE_EVENT_PERMISSION:
-		return "permission";
+		return "lsm/file_permission";
 	case FILE_EVENT_MMAP:
-		return "mmap";
+		return "lsm/mmap_file";
 	case FILE_EVENT_EXEC:
-		return "exec";
+		return "lsm/bprm_check_security";
 	default:
 		return "unknown";
 	}
@@ -43,11 +43,12 @@ static int handle_event(void *context, void *data, size_t data_size)
 	}
 
 	path = event->path[0] ? event->path : "<unavailable>";
-	printf("time_ns=%llu event=%s uid=%u gid=%u "
-	       "comm=%s mask=0x%x path=%s decision=%s\n",
+	printf("time_ns=%llu lsm=%s uid=%u gid=%u "
+	       "process=%s path=%s access=%s decision=%s reason=\"%s\"\n",
 	       event->timestamp_ns, event_name(event->type), event->uid,
-	       event->gid, event->comm, event->access_mask, path,
-	       event->decision == DECISION_ALLOW ? "allow" : "deny");
+	       event->gid, event->comm, path, event->requested_access,
+	       event->decision == DECISION_ALLOW ? "ALLOW" : "DENY",
+	       event->reason);
 	fflush(stdout);
 	return 0;
 }
