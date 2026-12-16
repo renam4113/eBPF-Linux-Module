@@ -27,4 +27,23 @@ struct file_event {
 	char path[FILE_EVENT_PATH_LEN];
 };
 
+struct file;
+struct linux_binprm;
+
+void submit_file_event(
+	void *events_map,
+	struct file *file,
+	enum File_event_type type,
+	unsigned int access_mask,
+	enum Decision decision
+);
+
+void submit_exec_event(
+	void *events_map,
+	struct linux_binprm *bprm,
+	enum File_event_type type,
+	unsigned int access_mask,
+	enum Decision decision
+);
+
 #endif
