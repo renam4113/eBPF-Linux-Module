@@ -1,4 +1,4 @@
-#include "file_events.h"
+#include "file_event.h"
 
 #include <bpf/libbpf.h>
 #include <errno.h>
@@ -6,7 +6,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
 #include "security.skel.h"
 
 static volatile sig_atomic_t stopping;

@@ -3,24 +3,20 @@
         {
             "name": "Linux",
             "includePath": [
+                "${workspaceFolder}",
+                "/usr/include",
                 "${workspaceFolder}/bin",
                 "${workspaceFolder}/include",
-                "${workspaceFolder}",
-                "/usr/include/**",
                 "/usr/include/bpf/**"
             ],
             "defines": [],
             "compilerPath": "/usr/bin/clang",
             "compilerArgs": [
-                "-target",
-                "bpf",
                 "-D__TARGET_ARCH_x86",
                 "-O2",
                 "-g",
                 "-Wall",
                 "-Werror",
-                "-I${workspaceFolder}/bin",
-                "-I${workspaceFolder}/include",
                 "-I${workspaceFolder}"
             ],
             "cStandard": "gnu17",

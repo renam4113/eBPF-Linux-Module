@@ -1,8 +1,9 @@
 #include "vmlinux.h"
-#include "file_events.h"
+#include <bpf/bpf_helpers.h>
+
+#include "file_event.h"
 #include "acl_record.h"
 
-#include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
 #include <bpf/bpf_core_read.h>
 
@@ -11,15 +12,10 @@
 #define BPF_PROT_WRITE 0x2
 #define BPF_PROT_EXEC  0x4
 #define BPF_MAP_SHARED 0x1
-#define FILE_MAY_EXEC  1
-#define FILE_MAY_WRITE 1 << 1
-#define FILE_MAY_READ  1 << 2
 #define FILE_MODE_READ 0x1
 #define FILE_MODE_WRITE 0x2
 #define EACCES 13
 #define FMODE_CREATED (1U << 20)
-#define ACL_PERM_MASK (FILE_MAY_READ | FILE_MAY_WRITE | FILE_MAY_EXEC)
-#define ACL_MAX_GROUPS 65536
 
 struct {
 	__uint(type, BPF_MAP_TYPE_RINGBUF);
@@ -34,7 +30,7 @@ struct{
 	__uint(pinning, LIBBPF_PIN_BY_NAME);
 } managed_files SEC(".maps");
 
-struct{
+struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
 	__uint(max_entries, 16000);
 	__type(key, struct acl_record);
@@ -42,6 +38,7 @@ struct{
 	__uint(pinning, LIBBPF_PIN_BY_NAME);
 } acl_records SEC(".maps");
 
+<<<<<<< Updated upstream
 static __always_inline __u8 *lookup_acl_entry(
 	const struct file_key *file,
 	__u32 id,
@@ -312,6 +309,8 @@ static __always_inline __u32 mask_to_requested(int mask)
 	return requested;
 }
 
+=======
+>>>>>>> Stashed changes
 static __always_inline __u32 prot_to_requested(unsigned long prot, unsigned long flags)
 {
 	__u32 requested = 0;
@@ -326,7 +325,6 @@ static __always_inline __u32 prot_to_requested(unsigned long prot, unsigned long
 	return requested;
 }
 
-// учесть ситуацию с запуском скрипта, например bash
 
 SEC("lsm/bprm_check_security")
 int BPF_PROG(
@@ -358,7 +356,12 @@ int BPF_PROG(
 	key.dev = BPF_CORE_READ(inode, i_sb, s_dev);
 
 	if (!bpf_map_lookup_elem(&managed_files, &key)) {
+<<<<<<< Updated upstream
 		submit_event(file, FILE_EVENT_EXEC, FILE_MAY_EXEC, DECISION_ALLOW);
+=======
+		submit_exec_event(&events, bprm, FILE_EVENT_EXEC, FILE_MAY_EXEC,
+				  DECISION_ALLOW);
+>>>>>>> Stashed changes
 		return 0;
 	}
 
@@ -374,14 +377,27 @@ int BPF_PROG(
 	owner_gid = BPF_CORE_READ(inode, i_gid.val);
 	group_info = BPF_CORE_READ(cred, group_info);
 
-	may_exec = acl_allows(&key, uid, gid, owner_uid, owner_gid,
-			      group_info, requested);
+	struct acl_access_request acl_request = {
+		.file = key,
+		.uid = uid,
+		.gid = gid,
+		.owner_uid = owner_uid,
+		.owner_gid = owner_gid,
+		.group_info = group_info,
+		.requested = requested,
+	};
+	may_exec = acl_allows(&acl_records, &acl_request);
 
+<<<<<<< Updated upstream
 	submit_event(
 		file, FILE_EVENT_EXEC, FILE_MAY_EXEC,
+=======
+	submit_exec_event(
+		&events, bprm, FILE_EVENT_EXEC, FILE_MAY_EXEC,
+>>>>>>> Stashed changes
 		may_exec ? DECISION_ALLOW : DECISION_DENY);
 
-	return may_exec ? ret : -EACCES;
+	return may_exec ? 0 : -EACCES;
 }
 
  
@@ -424,28 +440,58 @@ int BPF_PROG(log_file_open, struct file *file, int ret)
 		requested |= FILE_MAY_WRITE;
 
 	if (f_mode & FMODE_CREATED) {
-		if (!create_acl_records(&key, owner_uid, owner_gid, group_info))
+		struct acl_create_request acl_request = {
+			.file = key,
+			.owner_uid = owner_uid,
+			.owner_gid = owner_gid,
+			.group_info = group_info,
+		};
+
+		if (!create_acl_records(&acl_records, &managed_files,
+					&acl_request))
 			return -EACCES;
+<<<<<<< Updated upstream
 		submit_event(file, FILE_EVENT_OPEN, requested, DECISION_ALLOW);
+=======
+		submit_file_event(&events, file, FILE_EVENT_OPEN, requested,
+				  DECISION_ALLOW);
+>>>>>>> Stashed changes
 		return 0;
 	}
 
 	if (!bpf_map_lookup_elem(&managed_files, &key)) {
+<<<<<<< Updated upstream
 		submit_event(file, FILE_EVENT_OPEN, requested, DECISION_ALLOW);
+=======
+		submit_file_event(&events, file, FILE_EVENT_OPEN, requested,
+				  DECISION_ALLOW);
+>>>>>>> Stashed changes
 		return 0;
 	}
 
-	may_open = acl_allows(&key, uid, gid, owner_uid, owner_gid,
-			      group_info, requested);
+	struct acl_access_request acl_request = {
+		.file = key,
+		.uid = uid,
+		.gid = gid,
+		.owner_uid = owner_uid,
+		.owner_gid = owner_gid,
+		.group_info = group_info,
+		.requested = requested,
+	};
+	may_open = acl_allows(&acl_records, &acl_request);
 
+<<<<<<< Updated upstream
 	submit_event(file, FILE_EVENT_OPEN, requested,
 		     may_open ? DECISION_ALLOW : DECISION_DENY);
+=======
+	submit_file_event(&events, file, FILE_EVENT_OPEN, requested,
+			  may_open ? DECISION_ALLOW : DECISION_DENY);
+>>>>>>> Stashed changes
 	return may_open ? 0 : -EACCES;
 }
 
 
-// поправить
-SEC("lsm/file_permission")
+SEC("lsm.s/file_permission")
 int BPF_PROG(log_file_permission, struct file *file, int mask, int ret)
 {
 	struct inode *inode;
@@ -482,19 +528,31 @@ int BPF_PROG(log_file_permission, struct file *file, int mask, int ret)
 	owner_gid = BPF_CORE_READ(inode, i_gid.val);
 	group_info = BPF_CORE_READ(file_cred, group_info);
 
-	allowed = acl_allows(&key, uid, gid, owner_uid, owner_gid,
-			     group_info, requested);
+	struct acl_access_request acl_request = {
+		.file = key,
+		.uid = uid,
+		.gid = gid,
+		.owner_uid = owner_uid,
+		.owner_gid = owner_gid,
+		.group_info = group_info,
+		.requested = requested,
+	};
+	allowed = acl_allows(&acl_records, &acl_request);
 
-	submit_event(file, FILE_EVENT_PERMISSION, requested,
-		     allowed ? DECISION_ALLOW : DECISION_DENY);
+	submit_file_event(&events, file, FILE_EVENT_PERMISSION, requested,
+			  allowed ? DECISION_ALLOW : DECISION_DENY);
 
 	return allowed ? ret : -EACCES;
 
 }
 
 
+<<<<<<< Updated upstream
 // поправить
 SEC("lsm/mmap_file")
+=======
+SEC("lsm.s/mmap_file")
+>>>>>>> Stashed changes
 int BPF_PROG(log_mmap_file, struct file *file, unsigned long reqprot, unsigned long prot, unsigned long flags, int ret)
 {
 	struct inode *inode;
@@ -537,11 +595,19 @@ int BPF_PROG(log_mmap_file, struct file *file, unsigned long reqprot, unsigned l
 	owner_gid = BPF_CORE_READ(inode, i_gid.val);
 	group_info = BPF_CORE_READ(file_cred, group_info);
 
-	allowed = acl_allows(&key, uid, gid, owner_uid, owner_gid,
-			     group_info, requested);
+	struct acl_access_request acl_request = {
+		.file = key,
+		.uid = uid,
+		.gid = gid,
+		.owner_uid = owner_uid,
+		.owner_gid = owner_gid,
+		.group_info = group_info,
+		.requested = requested,
+	};
+	allowed = acl_allows(&acl_records, &acl_request);
 
-	submit_event(file, FILE_EVENT_MMAP, requested,
-		     allowed ? DECISION_ALLOW : DECISION_DENY);
+	submit_file_event(&events, file, FILE_EVENT_MMAP, requested,
+			  allowed ? DECISION_ALLOW : DECISION_DENY);
 
 	return allowed ? ret : -EACCES;
 }
