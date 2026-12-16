@@ -3,32 +3,29 @@
 #include "rubric.h"
 
 bool rubric_allows(
-	void *file_topics_map,
-	void *subject_topics_map,
+	void *managed_files_map,
+	void *users_map,
 	const struct rubric_access_request *request
 )
 {
-	__u64 file_mask = 0;
-	__u64 subject_mask = 0;
-	__u64 *value;
+	struct security_label *file_label;
+	struct security_label *subject_label;
 
-	value = bpf_map_lookup_elem(file_topics_map, &request->file);
-	if (value)
-		file_mask = *value;
-
-	value = bpf_map_lookup_elem(subject_topics_map, &request->uid);
-	if (value)
-		subject_mask = *value;
+	file_label = bpf_map_lookup_elem(managed_files_map, &request->file);
+	subject_label = bpf_map_lookup_elem(users_map, &request->uid);
+	if (!file_label || !subject_label)
+		return false;
 
     //субъект должен иметь все тематики файла
 	if (request->requested & (FILE_MAY_READ | FILE_MAY_EXEC)) {
-		if ((subject_mask & file_mask) != file_mask)
+		if ((subject_label->rubrics & file_label->rubrics) !=
+		    file_label->rubrics)
 			return false;
 	}
 
 	//у субъекта не должно быть тематик, которых нет у файла 
 	if (request->requested & FILE_MAY_WRITE) {
-		if ((subject_mask & ~file_mask) != 0)
+		if ((subject_label->rubrics & ~file_label->rubrics) != 0)
 			return false;
 	}
 

@@ -7,6 +7,27 @@
 
 int main(int argc, char **argv)
 {
+    if (argc >= 2 && (strcmp(argv[1], "--tag-user") == 0 ||
+                      strcmp(argv[1], "--tag-file") == 0)) {
+        bool is_user = strcmp(argv[1], "--tag-user") == 0;
+        unsigned long tag;
+        char *endp;
+
+        if (argc != 4) {
+            fprintf(stderr, "Usage: %s %s <name-or-path> <confidentiality>\n",
+                    argv[0], is_user ? "--tag-user" : "--tag-file");
+            return 1;
+        }
+        tag = strtoul(argv[3], &endp, 0);
+        if (endp == argv[3] || *endp != '\0') {
+            fprintf(stderr, "Error: confidentiality must be a number\n");
+            return 1;
+        }
+        return (is_user ? updateUserTag(argv[2], (__u32)tag)
+                        : updateFileTag(argv[2], (__u32)tag)) == 0
+                   ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+
     if (argc >= 2 && (strcmp(argv[1], "--topics-user") == 0 ||
                   strcmp(argv[1], "--topics-file") == 0)) {
     bool is_user = strcmp(argv[1], "--topics-user") == 0;
@@ -30,6 +51,10 @@ int main(int argc, char **argv)
 
     if(argc == 2 && strcmp(argv[1], "--help") == 0) {
         printf("Usage: %s <file> [-G] <name> [-M] <access_vector>\n", argv[0]);
+        printf("       %s --tag-user <name> <confidentiality>\n", argv[0]);
+        printf("       %s --tag-file <path> <confidentiality>\n", argv[0]);
+        printf("       %s --topics-user <name> <rubric_mask>\n", argv[0]);
+        printf("       %s --topics-file <path> <rubric_mask>\n", argv[0]);
         printf("  <file>: Path to the file to update policy for\n");
         printf("  -G: Treat <name> as a group name (default: user name)\n");
         printf("  <name>: User name or group name to update policy for\n");

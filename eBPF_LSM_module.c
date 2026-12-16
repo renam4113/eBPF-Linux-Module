@@ -4,6 +4,7 @@
 #include "file_event.h"
 #include "acl_record.h"
 #include "rubric.h"
+#include "mac_helper.h"
 
 #include <bpf/bpf_tracing.h>
 #include <bpf/bpf_core_read.h>
@@ -27,7 +28,7 @@ struct{
 	__uint(type, BPF_MAP_TYPE_HASH);
 	__uint(max_entries, 100);
 	__type(key, struct file_key);
-	__type(value, __u32);
+	__type(value, struct security_label);
 	__uint(pinning, LIBBPF_PIN_BY_NAME);
 } managed_files SEC(".maps");
 
@@ -42,26 +43,10 @@ struct {
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
 	__uint(max_entries, 1024);
-	__type(key, __u32);       
-	__type(value, __u64);      
-	__uint(pinning, LIBBPF_PIN_BY_NAME);
-} subject_topics SEC(".maps");
-
-struct {
-	__uint(type, BPF_MAP_TYPE_HASH);
-	__uint(max_entries, 16000);
-	__type(key, struct file_key);
-	__type(value, __u64);      
-	__uint(pinning, LIBBPF_PIN_BY_NAME);
-} file_topics SEC(".maps");
-
-struct {
-	__uint(type, BPF_MAP_TYPE_HASH);
-	__uint(max_entries, 1000);
 	__type(key, __u32);
-	__type(value, __u32);
+	__type(value, struct security_label);
 	__uint(pinning, LIBBPF_PIN_BY_NAME);
-}	users_tag SEC(".maps");
+} users SEC(".maps");
 
 static __always_inline __u32 prot_to_requested(unsigned long prot, unsigned long flags)
 {
@@ -141,7 +126,15 @@ int BPF_PROG(
 		.requested = requested,   
 	};
 
-	may_exec = acl_allows(&acl_records, &acl_request) && rubric_allows(&file_topics, &subject_topics, &rubric_request);
+	struct mac_access_request mac_request = {
+		.file = key,
+		.user_uid = uid,
+		.requested = requested,
+	};
+
+	may_exec = acl_allows(&acl_records, &acl_request) &&
+		   mac_allows(&users, &managed_files, &mac_request) &&
+		   rubric_allows(&managed_files, &users, &rubric_request);
 
 	submit_exec_event(
 		&events, bprm, FILE_EVENT_EXEC, FILE_MAY_EXEC,
@@ -197,15 +190,8 @@ int BPF_PROG(log_file_open, struct file *file, int ret)
 		};
 
 		if (!create_acl_records(&acl_records, &managed_files,
-					&users_tag, &acl_create))
+					&users, &acl_create))
 			return -EACCES;
-
-		/* Наследуем тематики создателя новому файлу,
-		 * чтобы он не оказался с пустой маской (F = 0).
-		 */
-		__u64 *topics = bpf_map_lookup_elem(&subject_topics, &uid);
-		if (topics)
-			bpf_map_update_elem(&file_topics, &key, topics, BPF_ANY);
 
 		submit_file_event(&events, file, FILE_EVENT_OPEN, requested,
 				  DECISION_ALLOW);
@@ -232,10 +218,15 @@ int BPF_PROG(log_file_open, struct file *file, int ret)
 		.uid = uid,
 		.requested = requested,
 	};
+	struct mac_access_request mac_request = {
+		.file = key,
+		.user_uid = uid,
+		.requested = requested,
+	};
 
 	may_open = acl_allows(&acl_records, &acl_request) &&
-		   rubric_allows(&file_topics, &subject_topics,
-				 &rubric_request);
+		   mac_allows(&users, &managed_files, &mac_request) &&
+		   rubric_allows(&managed_files, &users, &rubric_request);
 
 	submit_file_event(&events, file, FILE_EVENT_OPEN, requested,
 			  may_open ? DECISION_ALLOW : DECISION_DENY);
@@ -296,8 +287,15 @@ int BPF_PROG(log_file_permission, struct file *file, int mask, int ret)
 		.uid = uid,
 		.requested = requested,
 	};
+	struct mac_access_request mac_request = {
+		.file = key,
+		.user_uid = uid,
+		.requested = requested,
+	};
 
-	allowed = acl_allows(&acl_records, &acl_request) && rubric_allows(&file_topics, &subject_topics, &rubric_request);
+	allowed = acl_allows(&acl_records, &acl_request) &&
+		  mac_allows(&users, &managed_files, &mac_request) &&
+		  rubric_allows(&managed_files, &users, &rubric_request);
 
 	submit_file_event(&events, file, FILE_EVENT_PERMISSION, requested,
 			  allowed ? DECISION_ALLOW : DECISION_DENY);
@@ -364,8 +362,15 @@ int BPF_PROG(log_mmap_file, struct file *file, unsigned long reqprot, unsigned l
 		.uid = uid,
 		.requested = requested,
 	};
+	struct mac_access_request mac_request = {
+		.file = key,
+		.user_uid = uid,
+		.requested = requested,
+	};
 
-	allowed = acl_allows(&acl_records, &acl_request) && rubric_allows(&file_topics, &subject_topics, &rubric_request);
+	allowed = acl_allows(&acl_records, &acl_request) &&
+		  mac_allows(&users, &managed_files, &mac_request) &&
+		  rubric_allows(&managed_files, &users, &rubric_request);
 
 	submit_file_event(&events, file, FILE_EVENT_MMAP, requested,
 			  allowed ? DECISION_ALLOW : DECISION_DENY);
