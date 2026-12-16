@@ -26,7 +26,7 @@ struct{
 	__uint(type, BPF_MAP_TYPE_HASH);
 	__uint(max_entries, 100);
 	__type(key, struct file_key);
-	__type(value, __u8);
+	__type(value, __u32);
 	__uint(pinning, LIBBPF_PIN_BY_NAME);
 } managed_files SEC(".maps");
 
@@ -38,279 +38,14 @@ struct {
 	__uint(pinning, LIBBPF_PIN_BY_NAME);
 } acl_records SEC(".maps");
 
-<<<<<<< Updated upstream
-static __always_inline __u8 *lookup_acl_entry(
-	const struct file_key *file,
-	__u32 id,
-	enum acl_tag tag
-)
-{
-	struct acl_record key = {};
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, 1000);
+	__type(key, __u32);
+	__type(value, __u32);
+	__uint(pinning, LIBBPF_PIN_BY_NAME);
+}	users_tag SEC(".maps");
 
-	key.file = *file;
-	key.id = id;
-	key.tag = tag;
-	return bpf_map_lookup_elem(&acl_records, &key);
-}
-
-struct acl_group_scan {
-	struct group_info *groups;
-	struct file_key file;
-	__u32 owner_gid;
-	__u8 permissions;
-	bool owner_group_match;
-	bool matched;
-	bool named_match;
-	bool read_error;
-};
-
-struct acl_create_group_scan {
-	struct group_info *groups;
-	struct file_key file;
-	bool read_error;
-};
-
-static long scan_create_acl_group(__u32 index, void *context)
-{
-	struct acl_create_group_scan *scan = context;
-	struct acl_record record = {};
-	__u8 full_permissions = ACL_PERM_MASK;
-	__u32 gid;
-
-	if (BPF_CORE_READ_INTO(&gid, scan->groups, gid[index].val)) {
-		scan->read_error = true;
-		return 1;
-	}
-
-	record.file = scan->file;
-	record.id = gid;
-	record.tag = ACL_GROUP;
-	if (bpf_map_update_elem(&acl_records, &record,
-				&full_permissions, BPF_ANY))
-		return 1;
-
-	return 0;
-}
-
-static __always_inline bool create_acl_records(
-	const struct file_key *file,
-	__u32 owner_uid,
-	__u32 owner_gid,
-	struct group_info *group_info
-)
-{
-	struct acl_record record = {};
-	__u8 full_permissions = ACL_PERM_MASK;
-	__u8 managed = 1;
-	struct acl_create_group_scan scan = {};
-	int group_count;
-	long iterations;
-
-	record.file = *file;
-	record.id = owner_uid;
-	record.tag = ACL_USER_OBJ;
-	if (bpf_map_update_elem(&acl_records, &record, &full_permissions,
-				BPF_ANY))
-		return false;
-
-	record.id = owner_gid;
-	record.tag = ACL_GROUP_OBJ;
-	if (bpf_map_update_elem(&acl_records, &record, &full_permissions,
-				BPF_ANY))
-		return false;
-
-	if (group_info &&
-	    bpf_core_read(&group_count, sizeof(group_count),
-			  &group_info->ngroups))
-		return false;
-	if (!group_info)
-		group_count = 0;
-	if (group_count < 0 || group_count > ACL_MAX_GROUPS)
-		return false;
-
-	scan.groups = group_info;
-	scan.file = *file;
-	iterations = bpf_loop((__u32)group_count, scan_create_acl_group,
-			      &scan, 0);
-	if (scan.read_error || iterations != group_count)
-		return false;
-
-	record.id = 0;
-	record.tag = ACL_MASK;
-	if (bpf_map_update_elem(&acl_records, &record, &full_permissions,
-				BPF_ANY))
-		return false;
-
-	if (bpf_map_update_elem(&managed_files, file, &managed, BPF_ANY))
-		return false;
-
-	return true;
-}
-
-static long scan_acl_group(__u32 index, void *context)
-{
-	struct acl_group_scan *scan = context;
-	struct acl_record key = {};
-	__u8 *permissions;
-	__u32 gid;
-
-	if (BPF_CORE_READ_INTO(&gid, scan->groups, gid[index].val)) {
-		scan->read_error = true;
-		return 1;
-	}
-
-	if (gid == scan->owner_gid) {
-		scan->owner_group_match = true;
-		scan->matched = true;
-	}
-
-	key.file = scan->file;
-	key.id = gid;
-	key.tag = ACL_GROUP;
-	permissions = bpf_map_lookup_elem(&acl_records, &key);
-	if (permissions) {
-		scan->permissions |= *permissions;
-		scan->matched = true;
-		scan->named_match = true;
-	}
-
-	return 0;
-}
-
-static __always_inline bool acl_allows(
-	const struct file_key *file,
-	__u32 uid,
-	__u32 gid,
-	__u32 owner_uid,
-	__u32 owner_gid,
-	struct group_info *group_info,
-	__u32 requested
-)
-{
-	__u8 *permissions;
-	__u8 *mask_entry;
-	__u8 granted;
-	__u8 mask = ACL_PERM_MASK;
-
-	struct acl_group_scan scan = {};
-	int group_count;
-	long iterations;
-
-	if (uid == owner_uid) {
-		permissions = lookup_acl_entry(file, owner_uid, ACL_USER_OBJ);
-		return permissions && ((*permissions & requested) == requested);
-	}
-
-	permissions = lookup_acl_entry(file, uid, ACL_USER);
-	if (permissions){
-		granted = *permissions;
-		mask_entry = lookup_acl_entry(file, 0, ACL_MASK);
-		if (mask_entry)
-			mask = *mask_entry;
-		granted &= mask;
-		return (granted & requested) == requested;
-	}
-
-	permissions = lookup_acl_entry(file, gid, ACL_GROUP);
-	if (permissions){
-		granted = *permissions;
-		mask_entry = lookup_acl_entry(file, 0, ACL_MASK);
-		if (mask_entry)
-			mask = *mask_entry;
-		granted &= mask;
-		return (granted & requested) == requested;
-	}
-
-	group_count = 0;
-	if (group_info &&
-	    bpf_core_read(&group_count, sizeof(group_count),
-			  &group_info->ngroups))
-		return false;
-	if (group_count < 0 || group_count > ACL_MAX_GROUPS)
-		return false;
-
-	scan.groups = group_info;
-	scan.file = *file;
-	scan.owner_gid = owner_gid;
-	scan.owner_group_match = gid == owner_gid;
-	scan.matched = scan.owner_group_match;
-
-	iterations = bpf_loop((__u32)group_count, scan_acl_group, &scan, 0);
-	if (scan.read_error || iterations != group_count)
-		return false;
-
-	if (scan.owner_group_match) {
-		permissions = lookup_acl_entry(file, owner_gid, ACL_GROUP_OBJ);
-		if (permissions) {
-			scan.permissions |= *permissions;
-			scan.matched = true;
-		}
-	}
-
-	if (scan.matched) {
-		granted = scan.permissions;
-		mask_entry = lookup_acl_entry(file, 0, ACL_MASK);
-		if (scan.named_match && !mask_entry)
-			return false;
-		if (mask_entry)
-			mask = *mask_entry;
-		granted &= mask;
-		return (granted & requested) == requested;
-	}
-
-	return false;
-}
-
-static __always_inline void submit_event(
-	struct file *file,
-	enum File_event_type type,
-	__u32 access_mask,
-	enum Decision decision
-)
-{
-	struct file_event *event;
-	__u64 uid_gid;
-	long path_len;
-
-	event = bpf_ringbuf_reserve(&events, sizeof(*event), 0);
-	if (!event)
-		return;
-
-	__builtin_memset(event, 0, sizeof(*event));
-	event->timestamp_ns = bpf_ktime_get_ns();
-	uid_gid = bpf_get_current_uid_gid();
-	event->uid = (__u32)uid_gid;
-	event->gid = uid_gid >> 32;
-	event->type = type;
-	event->access_mask = access_mask;
-	event->decision = decision;
-	bpf_get_current_comm(event->comm, sizeof(event->comm));
-
-	path_len = bpf_d_path(&file->f_path, event->path, sizeof(event->path));
-	if (path_len < 0)
-		event->path[0] = '\0';
-
-	bpf_ringbuf_submit(event, 0);
-}
-
-static __always_inline __u32 mask_to_requested(int mask)
-{
-	__u32 requested = 0;
-
-	if (mask & FILE_MAY_READ)  
-		requested |= FILE_MAY_READ;
-	if (mask & FILE_MAY_WRITE)  
-		requested |= FILE_MAY_WRITE;
-	if (mask & FILE_MAY_EXEC)   
-		requested |= FILE_MAY_EXEC;
-	if (mask & BPF_MAY_APPEND)
-		requested |= FILE_MAY_WRITE;
-
-	return requested;
-}
-
-=======
->>>>>>> Stashed changes
 static __always_inline __u32 prot_to_requested(unsigned long prot, unsigned long flags)
 {
 	__u32 requested = 0;
@@ -356,12 +91,8 @@ int BPF_PROG(
 	key.dev = BPF_CORE_READ(inode, i_sb, s_dev);
 
 	if (!bpf_map_lookup_elem(&managed_files, &key)) {
-<<<<<<< Updated upstream
-		submit_event(file, FILE_EVENT_EXEC, FILE_MAY_EXEC, DECISION_ALLOW);
-=======
 		submit_exec_event(&events, bprm, FILE_EVENT_EXEC, FILE_MAY_EXEC,
 				  DECISION_ALLOW);
->>>>>>> Stashed changes
 		return 0;
 	}
 
@@ -388,13 +119,8 @@ int BPF_PROG(
 	};
 	may_exec = acl_allows(&acl_records, &acl_request);
 
-<<<<<<< Updated upstream
-	submit_event(
-		file, FILE_EVENT_EXEC, FILE_MAY_EXEC,
-=======
 	submit_exec_event(
 		&events, bprm, FILE_EVENT_EXEC, FILE_MAY_EXEC,
->>>>>>> Stashed changes
 		may_exec ? DECISION_ALLOW : DECISION_DENY);
 
 	return may_exec ? 0 : -EACCES;
@@ -448,24 +174,16 @@ int BPF_PROG(log_file_open, struct file *file, int ret)
 		};
 
 		if (!create_acl_records(&acl_records, &managed_files,
-					&acl_request))
+					&users_tag, &acl_request))
 			return -EACCES;
-<<<<<<< Updated upstream
-		submit_event(file, FILE_EVENT_OPEN, requested, DECISION_ALLOW);
-=======
 		submit_file_event(&events, file, FILE_EVENT_OPEN, requested,
 				  DECISION_ALLOW);
->>>>>>> Stashed changes
 		return 0;
 	}
 
 	if (!bpf_map_lookup_elem(&managed_files, &key)) {
-<<<<<<< Updated upstream
-		submit_event(file, FILE_EVENT_OPEN, requested, DECISION_ALLOW);
-=======
 		submit_file_event(&events, file, FILE_EVENT_OPEN, requested,
 				  DECISION_ALLOW);
->>>>>>> Stashed changes
 		return 0;
 	}
 
@@ -480,13 +198,8 @@ int BPF_PROG(log_file_open, struct file *file, int ret)
 	};
 	may_open = acl_allows(&acl_records, &acl_request);
 
-<<<<<<< Updated upstream
-	submit_event(file, FILE_EVENT_OPEN, requested,
-		     may_open ? DECISION_ALLOW : DECISION_DENY);
-=======
 	submit_file_event(&events, file, FILE_EVENT_OPEN, requested,
 			  may_open ? DECISION_ALLOW : DECISION_DENY);
->>>>>>> Stashed changes
 	return may_open ? 0 : -EACCES;
 }
 
@@ -500,6 +213,7 @@ int BPF_PROG(log_file_permission, struct file *file, int mask, int ret)
 	struct file_key key = {};
 	__u32 uid, gid, owner_uid, owner_gid;
 	__u32 requested;
+	__u64 uid_gid;
 	bool allowed;
 
 	if (ret || !file)
@@ -547,12 +261,7 @@ int BPF_PROG(log_file_permission, struct file *file, int mask, int ret)
 }
 
 
-<<<<<<< Updated upstream
-// поправить
-SEC("lsm/mmap_file")
-=======
 SEC("lsm.s/mmap_file")
->>>>>>> Stashed changes
 int BPF_PROG(log_mmap_file, struct file *file, unsigned long reqprot, unsigned long prot, unsigned long flags, int ret)
 {
 	struct inode *inode;

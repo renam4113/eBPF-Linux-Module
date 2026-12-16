@@ -5,6 +5,8 @@
 
 extern const char *managed_files_path;
 extern const char *acl_records_path;
+extern const char *users_tag_path;
+
 
 int addRUpdate_acl_record(
     const char *file_path,
@@ -12,6 +14,17 @@ int addRUpdate_acl_record(
     enum acl_tag tag,
     __u8 permissions
 );
+
+int updateUserTag(
+    const char *name,
+    __u32 tag
+);
+
+int updateFileTag(
+    const char *file_path,
+    __u32 tag
+);
+
 int add_managed_file(const char *file_path);
 
 #endif

@@ -47,8 +47,7 @@ void submit_file_event(
 	if (!event)
 		return;
 
-	path_len = bpf_d_path(&file->f_path, path, sizeof(path));
-	if (path_len > 0)
+	if(BPF_CORE_READ_STR_INTO(path, file, filename) > 0)
 		__builtin_memcpy(event->path, path, sizeof(path));
 
 	bpf_ringbuf_submit(event, 0);
